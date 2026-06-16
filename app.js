@@ -21,6 +21,7 @@ app.post('/login', loginLimiter);
 app.post('/tech-login', loginLimiter);
 const PORT = parseInt(process.env.PORT) || 80;
 const HTTPS_PORT = parseInt(process.env.HTTPS_PORT) || 3443;
+const APP_VERSION = 'V1.0.0';
 const SESSION_SECRET = process.env.SESSION_SECRET || ('repair-system-' + crypto.randomBytes(16).toString('hex'));
 const NODE_ENV = process.env.NODE_ENV || 'development';
 
@@ -1419,6 +1420,7 @@ function html(title, content, user) {
 
       <div class="border-t border-white/[0.08] my-3"></div>
       <a href="/logout" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-red-400/60 hover:text-red-300 hover:bg-red-500/[0.08] transition-all duration-200"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(239,68,68,.2);color:#f87171"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"/></svg></span><span>退出登录</span></a>
+      <div class="px-3 pt-2 pb-1 text-[10px] text-white/20 text-center select-none">${APP_VERSION}</div>
     </nav>
   </aside>` : '';
 

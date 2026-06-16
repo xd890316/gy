@@ -3,6 +3,7 @@ node_modules/
 
 # 核心密钥与配置（绝不推送！）
 secret.key
+config.bat
 server.key
 server.cert
 .env

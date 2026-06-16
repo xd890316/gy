@@ -1,9 +1,15 @@
 @echo off
 chcp 65001 >nul
 title 维修管理系统
+if exist config.bat call config.bat
+if "%GH_TOKEN%"=="" (
+  echo [信息] 未设置 GH_TOKEN 环境变量，GitHub API 限额较低(60次/小时)
+) else (
+  echo [信息] GitHub Token 已配置 (5000次/小时)
+)
 echo ========================================
-echo   维修管理系统 - 启动器
-echo   自动重启模式：按 Ctrl+C 两次退出
+echo   维修管理系统 - 启动器（自动重启）
+echo   按 Ctrl+C 两次退出
 echo ========================================
 echo.
 

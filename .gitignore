@@ -1,0 +1,35 @@
+# 依赖
+node_modules/
+
+# 核心密钥与配置（绝不推送！）
+secret.key
+server.key
+server.cert
+.env
+.env.*
+
+# 运行时日志
+*.log
+
+# 用户上传文件
+public/uploads/*
+!public/uploads/.gitkeep
+
+# 系统备份
+backups/
+data/backups/
+
+# 工作区配置
+.workbuddy/
+.vscode/
+.idea/
+
+# 开发用脚本和临时文件
+modules.zip
+bin/
+data.json.*
+data/data.*.json
+
+# OS 文件
+Thumbs.db
+.DS_Store

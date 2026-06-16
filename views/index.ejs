@@ -1,0 +1,185 @@
+<%- include('layout', { body: `
+<div class="max-w-7xl mx-auto">
+  <div class="flex items-center justify-between mb-6">
+    <div>
+      <h1 class="text-2xl font-bold text-slate-800">仪表盘</h1>
+      <p class="text-slate-500 text-sm mt-1">维修管理系统概览</p>
+    </div>
+    <div class="flex gap-2">
+      <button onclick="checkSLA()" class="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-white rounded-lg text-sm transition flex items-center gap-2">
+        <i data-lucide="clock" class="w-4 h-4"></i> SLA 检查
+      </button>
+      <a href="/orders/create" class="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-sm transition flex items-center gap-2">
+        <i data-lucide="plus" class="w-4 h-4"></i> 新建工单
+      </a>
+    </div>
+  </div>
+
+  <!-- 统计卡片 -->
+  <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+    <div class="card bg-white rounded-xl p-5 border border-slate-200">
+      <div class="flex items-center justify-between">
+        <div>
+          <p class="text-sm text-slate-500">总工单数</p>
+          <p class="text-3xl font-bold text-slate-800 mt-1"><%= stats.total %></p>
+        </div>
+        <div class="w-12 h-12 bg-blue-100 rounded-xl flex items-center justify-center">
+          <i data-lucide="clipboard-list" class="w-6 h-6 text-blue-600"></i>
+        </div>
+      </div>
+    </div>
+    <div class="card bg-white rounded-xl p-5 border border-slate-200">
+      <div class="flex items-center justify-between">
+        <div>
+          <p class="text-sm text-slate-500">待处理</p>
+          <p class="text-3xl font-bold text-orange-500 mt-1"><%= stats.pending %></p>
+        </div>
+        <div class="w-12 h-12 bg-orange-100 rounded-xl flex items-center justify-center">
+          <i data-lucide="clock" class="w-6 h-6 text-orange-600"></i>
+        </div>
+      </div>
+    </div>
+    <div class="card bg-white rounded-xl p-5 border border-slate-200">
+      <div class="flex items-center justify-between">
+        <div>
+          <p class="text-sm text-slate-500">维修中</p>
+          <p class="text-3xl font-bold text-blue-500 mt-1"><%= stats.processing %></p>
+        </div>
+        <div class="w-12 h-12 bg-indigo-100 rounded-xl flex items-center justify-center">
+          <i data-lucide="wrench" class="w-6 h-6 text-indigo-600"></i>
+        </div>
+      </div>
+    </div>
+    <div class="card bg-white rounded-xl p-5 border border-slate-200">
+      <div class="flex items-center justify-between">
+        <div>
+          <p class="text-sm text-slate-500">已完成</p>
+          <p class="text-3xl font-bold text-green-500 mt-1"><%= stats.completed %></p>
+        </div>
+        <div class="w-12 h-12 bg-green-100 rounded-xl flex items-center justify-center">
+          <i data-lucide="check-circle" class="w-6 h-6 text-green-600"></i>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 今日统计 + 实时数据 -->
+  <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-6">
+    <div class="bg-white rounded-xl border border-slate-200 p-5 lg:col-span-2">
+      <div class="flex items-center justify-between mb-4">
+        <h2 class="font-semibold text-slate-800">工单状态分布</h2>
+        <div class="text-xs text-slate-400" id="updateTime"></div>
+      </div>
+      <div class="h-64" id="statusChart"></div>
+    </div>
+    <div class="bg-white rounded-xl border border-slate-200 p-5">
+      <h2 class="font-semibold text-slate-800 mb-4">快速统计</h2>
+      <div id="quickStats" class="space-y-4">
+        <div class="flex justify-between items-center p-3 bg-slate-50 rounded-lg">
+          <span class="text-sm text-slate-600">今日新增工单</span>
+          <span class="text-lg font-bold text-blue-600" id="todayNew">-</span>
+        </div>
+        <div class="flex justify-between items-center p-3 bg-slate-50 rounded-lg">
+          <span class="text-sm text-slate-600">今日收入</span>
+          <span class="text-lg font-bold text-green-600" id="todayRevenue">-</span>
+        </div>
+        <div class="flex justify-between items-center p-3 bg-slate-50 rounded-lg">
+          <span class="text-sm text-slate-600">SLA 超时工单</span>
+          <span class="text-lg font-bold text-red-600" id="pendingSla">-</span>
+        </div>
+        <div class="flex justify-between items-center p-3 bg-slate-50 rounded-lg">
+          <span class="text-sm text-slate-600">待处理工单</span>
+          <span class="text-lg font-bold text-orange-600" id="totalPending">-</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 最近工单 -->
+  <div class="bg-white rounded-xl border border-slate-200">
+    <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+      <h2 class="font-semibold text-slate-800">最近工单</h2>
+      <a href="/orders" class="text-sm text-blue-600 hover:text-blue-500 transition">查看全部 →</a>
+    </div>
+    <div class="overflow-x-auto">
+      <table class="w-full text-sm">
+        <thead>
+          <tr class="text-left text-slate-500 border-b border-slate-100">
+            <th class="px-5 py-3 font-medium">工单号</th>
+            <th class="px-5 py-3 font-medium">客户</th>
+            <th class="px-5 py-3 font-medium">设备</th>
+            <th class="px-5 py-3 font-medium">类型</th>
+            <th class="px-5 py-3 font-medium">师傅</th>
+            <th class="px-5 py-3 font-medium">状态</th>
+            <th class="px-5 py-3 font-medium">金额</th>
+            <th class="px-5 py-3 font-medium">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          <% if (recentOrders.length === 0) { %>
+            <tr><td colspan="8" class="px-5 py-8 text-center text-slate-400">暂无工单</td></tr>
+          <% } %>
+          <% recentOrders.forEach(function(o) { %>
+            <tr class="border-b border-slate-50 hover:bg-slate-50 transition">
+              <td class="px-5 py-3 font-mono text-xs"><%= o.orderNo %></td>
+              <td class="px-5 py-3">
+                <div class="font-medium text-slate-800"><%= o.customerName %></div>
+                <div class="text-xs text-slate-400"><%= o.customerPhone %></div>
+              </td>
+              <td class="px-5 py-3"><%= o.deviceType || '-' %></td>
+              <td class="px-5 py-3"><span class="text-xs bg-slate-100 px-2 py-1 rounded"><%= o.repairType || '通用' %></span></td>
+              <td class="px-5 py-3"><%= o.technician || '-' %></td>
+              <td class="px-5 py-3">
+                <% var statusMap = {'待处理':'bg-orange-100 text-orange-700','维修中':'bg-blue-100 text-blue-700','已完成':'bg-green-100 text-green-700','已取消':'bg-gray-100 text-gray-500'}; %>
+                <span class="status-badge <%= statusMap[o.status] || 'bg-gray-100' %>"><%= o.status %></span>
+              </td>
+              <td class="px-5 py-3 font-medium">¥<%= (o.totalFee || 0).toFixed(2) %></td>
+              <td class="px-5 py-3">
+                <a href="/orders/detail/<%= o.id %>" class="text-blue-600 hover:text-blue-500 text-xs">详情</a>
+              </td>
+            </tr>
+          <% }) %>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<script>
+function checkSLA() {
+  fetch('/api/check-sla', { method: 'POST' })
+    .then(r => r.json())
+    .then(d => { alert(d.message); location.reload(); });
+}
+
+fetch('/api/dashboard-stats')
+  .then(r => r.json())
+  .then(d => {
+    document.getElementById('todayNew').textContent = d.todayNew;
+    document.getElementById('todayRevenue').textContent = '¥' + d.todayRevenue;
+    document.getElementById('pendingSla').textContent = d.pendingSla;
+    document.getElementById('totalPending').textContent = d.totalPending;
+    document.getElementById('updateTime').textContent = '更新于 ' + new Date().toLocaleTimeString('zh-CN');
+
+    new Chart(document.getElementById('statusChart'), {
+      type: 'doughnut',
+      data: {
+        labels: ['待处理', '维修中', '已完成', '已取消'],
+        datasets: [{
+          data: [d.statusStats.pending, d.statusStats.processing, d.statusStats.completed, d.statusStats.cancelled],
+          backgroundColor: ['#f97316', '#3b82f6', '#22c55e', '#94a3b8'],
+          borderWidth: 0
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+          legend: { position: 'bottom', labels: { padding: 20, usePointStyle: true } }
+        },
+        cutout: '65%'
+      }
+    });
+  });
+</script>
+`, currentPage: 'dashboard' }) %>

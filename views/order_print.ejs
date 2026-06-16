@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>维修单 <%= order.orderNo %></title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    * { font-family: 'Inter', 'SimSun', serif; }
+    body { padding: 20px; }
+    @media print {
+      body { padding: 0; }
+      @page { margin: 15mm; }
+    }
+    .sign-line { border-bottom: 1px solid #333; min-width: 120px; display: inline-block; }
+    .border-cell { border: 1px solid #333; padding: 6px 10px; }
+  </style>
+</head>
+<body>
+  <div class="max-w-3xl mx-auto" style="border: 2px solid #333; padding: 30px;">
+    <!-- 标题 -->
+    <div class="text-center mb-6">
+      <h1 class="text-2xl font-bold" style="font-size: 22px;"><%= settings.storeName %></h1>
+      <h2 class="text-lg font-semibold mt-1" style="font-size: 18px;">维修服务单</h2>
+      <p class="text-sm mt-1">电话: <%= settings.storePhone %> | 地址: <%= settings.storeAddress %></p>
+    </div>
+
+    <!-- 工单信息 -->
+    <table style="width:100%; border-collapse: collapse; margin-bottom: 16px;">
+      <tr>
+        <td style="width:50%; padding: 4px 0;"><strong>工单编号：</strong><%= order.orderNo %></td>
+        <td style="width:50%; padding: 4px 0;"><strong>日期：</strong><%= new Date(order.createdAt).toLocaleDateString('zh-CN') %></td>
+      </tr>
+      <tr>
+        <td style="padding: 4px 0;"><strong>客户姓名：</strong><%= order.customerName %></td>
+        <td style="padding: 4px 0;"><strong>联系电话：</strong><%= order.customerPhone %></td>
+      </tr>
+      <tr>
+        <td style="padding: 4px 0;"><strong>设备类型：</strong><%= order.deviceType || '—' %></td>
+        <td style="padding: 4px 0;"><strong>设备型号：</strong><%= order.deviceModel || '—' %></td>
+      </tr>
+      <tr>
+        <td style="padding: 4px 0;"><strong>维修类型：</strong><%= order.repairType || '—' %></td>
+        <td style="padding: 4px 0;"><strong>紧急程度：</strong><%= order.urgency || '普通' %></td>
+      </tr>
+      <tr>
+        <td style="padding: 4px 0;" colspan="2"><strong>维修师傅：</strong><%= order.technician || '—' %></td>
+      </tr>
+    </table>
+
+    <!-- 故障描述 -->
+    <div class="mb-4">
+      <strong>故障描述：</strong>
+      <p class="mt-1" style="min-height: 50px;"><%= order.faultDescription || '—' %></p>
+    </div>
+
+    <!-- 配件清单 -->
+    <table style="width:100%; border-collapse: collapse; margin-bottom: 16px;">
+      <thead>
+        <tr>
+          <th class="border-cell" style="width:7%;">序号</th>
+          <th class="border-cell" style="width:20%;">配件名称</th>
+          <th class="border-cell" style="width:10%;">品牌</th>
+          <th class="border-cell" style="width:10%;">规格</th>
+          <th class="border-cell" style="width:15%;">SN码</th>
+          <th class="border-cell" style="width:7%;">数量</th>
+          <th class="border-cell" style="width:10%;">单价</th>
+          <th class="border-cell" style="width:14%;">小计</th>
+        </tr>
+      </thead>
+      <tbody>
+        <% if (order.partsList && order.partsList.length > 0) { 
+          order.partsList.forEach(function(p, idx) { %>
+          <tr>
+            <td class="border-cell text-center"><%= idx + 1 %></td>
+            <td class="border-cell"><%= p.name %></td>
+            <td class="border-cell"><%= p.brand || '—' %></td>
+            <td class="border-cell"><%= p.spec || '—' %></td>
+            <td class="border-cell" style="font-size:11px;font-family:monospace"><%= p.serialNumber || '—' %></td>
+            <td class="border-cell text-center"><%= parseInt(p.quantity)||0 %></td>
+            <td class="border-cell text-right">¥<%= (parseFloat(p.unitPrice)||0).toFixed(2) %></td>
+            <td class="border-cell text-right">¥<%= ((parseInt(p.quantity)||0) * (parseFloat(p.unitPrice)||0)).toFixed(2) %></td>
+          </tr>
+        <% })} else { %>
+          <tr><td class="border-cell text-center" colspan="8">—</td></tr>
+        <% } %>
+        <tr>
+          <td class="border-cell text-right font-bold" colspan="7">配件费合计</td>
+          <td class="border-cell text-right font-bold">¥<%= (order.partsCost || 0).toFixed(2) %></td>
+        </tr>
+        <tr>
+          <td class="border-cell text-right font-bold" colspan="5">人工服务费</td>
+          <td class="border-cell text-right font-bold">¥<%= (order.laborFee || 0).toFixed(2) %></td>
+        </tr>
+        <tr>
+          <td class="border-cell text-right font-bold text-lg" colspan="5">总计</td>
+          <td class="border-cell text-right font-bold text-lg">¥<%= (order.totalFee || 0).toFixed(2) %></td>
+        </tr>
+      </tbody>
+    </table>
+
+    <!-- 备注 -->
+    <div class="mb-6">
+      <strong>备注：</strong>
+      <p class="mt-1" style="min-height: 40px;"><%= order.notes || '—' %></p>
+    </div>
+
+    <% 
+      var now = new Date();
+      var printDate = now.getFullYear() + '年' + String(now.getMonth() + 1).padStart(2, '0') + '月' + String(now.getDate()).padStart(2, '0') + '日';
+    %>
+    <!-- 签字栏 -->
+    <div style="display: flex; justify-content: space-between; margin-top: 40px;">
+      <div>
+        <p>客户签字：<span class="sign-line">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</span></p>
+        <p class="mt-8">日期：<span class="sign-line"><%= printDate %></span></p>
+      </div>
+      <div class="text-right">
+        <p>维修师傅：<span class="sign-line">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</span></p>
+        <p class="mt-8">日期：<span class="sign-line"><%= printDate %></span></p>
+      </div>
+    </div>
+
+    <div class="mt-10 text-center text-xs text-slate-400">
+      <p>感谢您选择我们的服务！本单一式两份，客户和维修店各执一份。</p>
+    </div>
+  </div>
+
+  <div class="text-center mt-4 no-print">
+    <button onclick="window.print()" class="px-6 py-2 bg-blue-600 text-white rounded-lg">打印维修单</button>
+  </div>
+</body>
+</html>

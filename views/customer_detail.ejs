@@ -1,0 +1,74 @@
+<%- include('layout', { body: `
+<div class="max-w-5xl mx-auto">
+  <div class="flex items-center justify-between mb-6">
+    <div class="flex items-center gap-3">
+      <a href="/customers" class="text-slate-400 hover:text-slate-600 transition"><i data-lucide="arrow-left" class="w-5 h-5"></i></a>
+      <div>
+        <h1 class="text-2xl font-bold text-slate-800"><%= customer.name %></h1>
+        <p class="text-slate-500 text-sm mt-1">客户详情与维修记录</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- 客户信息 -->
+  <div class="bg-white rounded-xl border border-slate-200 p-6 mb-6">
+    <div class="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
+      <div><span class="text-slate-500">姓名:</span> <span class="font-medium"><%= customer.name %></span></div>
+      <div><span class="text-slate-500">电话:</span> <span class="font-medium"><%= customer.phone %></span></div>
+      <div><span class="text-slate-500">设备类型:</span> <%= customer.deviceType || '-' %></div>
+      <div><span class="text-slate-500">设备型号:</span> <%= customer.deviceModel || '-' %></div>
+      <div><span class="text-slate-500">工单总数:</span> <strong><%= customer.orderCount || 0 %></strong></div>
+      <div><span class="text-slate-500">消费总额:</span> <strong class="text-green-600">¥<%= (customer.totalSpent || 0).toFixed(2) %></strong></div>
+      <div><span class="text-slate-500">首次到店:</span> <%= customer.createdAt ? new Date(customer.createdAt).toLocaleDateString('zh-CN') : '-' %></div>
+      <div><span class="text-slate-500">最近到店:</span> <%= customer.lastVisit ? new Date(customer.lastVisit).toLocaleDateString('zh-CN') : '-' %></div>
+    </div>
+  </div>
+
+  <!-- 维修记录 -->
+  <div class="bg-white rounded-xl border border-slate-200 overflow-hidden">
+    <div class="px-5 py-4 border-b border-slate-100">
+      <h2 class="font-semibold text-slate-800">维修记录</h2>
+    </div>
+    <div class="overflow-x-auto">
+      <table class="w-full text-sm">
+        <thead>
+          <tr class="text-left text-slate-500 bg-slate-50">
+            <th class="px-4 py-3 font-medium">工单号</th>
+            <th class="px-4 py-3 font-medium">维修项目</th>
+            <th class="px-4 py-3 font-medium">配件</th>
+            <th class="px-4 py-3 font-medium">收费</th>
+            <th class="px-4 py-3 font-medium">状态</th>
+            <th class="px-4 py-3 font-medium">时间</th>
+            <th class="px-4 py-3 font-medium">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          <% if (orders.length === 0) { %>
+            <tr><td colspan="7" class="px-4 py-8 text-center text-slate-400">暂无维修记录</td></tr>
+          <% } %>
+          <% orders.forEach(function(o) { %>
+            <tr class="border-b border-slate-50 hover:bg-slate-50">
+              <td class="px-4 py-3 font-mono text-xs"><%= o.orderNo %></td>
+              <td class="px-4 py-3"><%= o.repairType || '通用' %></td>
+              <td class="px-4 py-3 text-xs text-slate-500">
+                <% if (o.partsList && o.partsList.length > 0) { %>
+                  <%= o.partsList.map(p => p.name).join(', ') %>
+                <% } else { %>-<% } %>
+              </td>
+              <td class="px-4 py-3 font-medium">¥<%= (o.totalFee || 0).toFixed(2) %></td>
+              <td class="px-4 py-3">
+                <% var sm = {'待处理':'bg-orange-100 text-orange-700','维修中':'bg-blue-100 text-blue-700','已完成':'bg-green-100 text-green-700','已取消':'bg-gray-100 text-gray-500'}; %>
+                <span class="status-badge <%= sm[o.status] || '' %>"><%= o.status %></span>
+              </td>
+              <td class="px-4 py-3 text-xs text-slate-500"><%= new Date(o.createdAt).toLocaleDateString('zh-CN') %></td>
+              <td class="px-4 py-3">
+                <a href="/orders/detail/<%= o.id %>" class="text-blue-600 hover:text-blue-500 text-xs">详情</a>
+              </td>
+            </tr>
+          <% }) %>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+`, currentPage: 'customers' }) %>

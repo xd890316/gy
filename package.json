@@ -1,0 +1,27 @@
+{
+  "name": "repair-management-system",
+  "version": "1.0.0",
+  "description": "电脑店售后管理和维修管理系统",
+  "main": "app.js",
+  "scripts": {
+    "start": "node install.js",
+    "dev": "node install.js",
+    "restart": "node install.js"
+  },
+  "dependencies": {
+    "axios": "^1.6.2",
+    "bcryptjs": "^2.4.3",
+    "cors": "^2.8.5",
+    "ejs": "^3.1.9",
+    "express": "^4.18.2",
+    "express-rate-limit": "^7.1.4",
+    "express-session": "^1.17.3",
+    "helmet": "^7.1.0",
+    "localtunnel": "^2.0.2",
+    "morgan": "^1.10.0",
+    "multer": "^1.4.5-lts.1",
+    "qrcode": "^1.5.4",
+    "uuid": "^9.0.0",
+    "xlsx": "^0.18.5"
+  }
+}

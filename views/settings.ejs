@@ -1,0 +1,72 @@
+<%- include('layout', { body: `
+<div class="max-w-3xl mx-auto">
+  <div class="flex items-center justify-between mb-6">
+    <div>
+      <h1 class="text-2xl font-bold text-slate-800">系统设置</h1>
+      <p class="text-slate-500 text-sm mt-1">配置系统参数和 AI 服务</p>
+    </div>
+  </div>
+
+  <% if (query.success) { %><div class="bg-green-50 border border-green-200 text-green-700 px-4 py-3 rounded-lg mb-4 text-sm"><%= query.success %></div><% } %>
+
+  <form method="POST" action="/settings" class="space-y-6">
+    <!-- 店铺信息 -->
+    <div class="bg-white rounded-xl border border-slate-200 p-6">
+      <h2 class="font-semibold text-slate-800 mb-4 flex items-center gap-2">
+        <i data-lucide="store" class="w-4 h-4 text-blue-500"></i> 店铺信息
+      </h2>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div>
+          <label class="block text-sm font-medium text-slate-700 mb-1">店铺名称</label>
+          <input type="text" name="storeName" value="<%= settings.storeName %>" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:ring-1 focus:ring-blue-500 focus:border-blue-500">
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-slate-700 mb-1">联系电话</label>
+          <input type="text" name="storePhone" value="<%= settings.storePhone %>" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:ring-1 focus:ring-blue-500 focus:border-blue-500">
+        </div>
+        <div class="md:col-span-2">
+          <label class="block text-sm font-medium text-slate-700 mb-1">店铺地址</label>
+          <input type="text" name="storeAddress" value="<%= settings.storeAddress %>" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:ring-1 focus:ring-blue-500 focus:border-blue-500">
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-slate-700 mb-1">报表标题</label>
+          <input type="text" name="reportTitle" value="<%= settings.reportTitle %>" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:ring-1 focus:ring-blue-500 focus:border-blue-500">
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-slate-700 mb-1">SLA 超时阈值（小时）</label>
+          <input type="number" name="slaHours" value="<%= settings.slaHours || 24 %>" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:ring-1 focus:ring-blue-500 focus:border-blue-500">
+        </div>
+      </div>
+    </div>
+
+    <!-- AI 配置 -->
+    <div class="bg-white rounded-xl border border-slate-200 p-6">
+      <h2 class="font-semibold text-slate-800 mb-4 flex items-center gap-2">
+        <i data-lucide="cpu" class="w-4 h-4 text-blue-500"></i> AI 助手配置
+      </h2>
+      <p class="text-xs text-slate-400 mb-4">配置 DeepSeek API，可在工单详情中使用 AI 辅助诊断故障</p>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div>
+          <label class="block text-sm font-medium text-slate-700 mb-1">API Base URL</label>
+          <input type="text" name="aiBaseUrl" value="<%= settings.aiBaseUrl %>" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:ring-1 focus:ring-blue-500 focus:border-blue-500">
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-slate-700 mb-1">模型名称</label>
+          <select name="aiModel" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:ring-1 focus:ring-blue-500 focus:border-blue-500">
+            <option value="deepseek-chat" <%= settings.aiModel === 'deepseek-chat' ? 'selected' : '' %>>DeepSeek Chat</option>
+            <option value="deepseek-reasoner" <%= settings.aiModel === 'deepseek-reasoner' ? 'selected' : '' %>>DeepSeek Reasoner</option>
+          </select>
+        </div>
+        <div class="md:col-span-2">
+          <label class="block text-sm font-medium text-slate-700 mb-1">API Key</label>
+          <input type="password" name="aiApiKey" value="<%= settings.aiApiKey %>" placeholder="sk-xxxxxxxxxxxxxxxx" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:ring-1 focus:ring-blue-500 focus:border-blue-500">
+        </div>
+      </div>
+    </div>
+
+    <button type="submit" class="px-6 py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-medium rounded-lg transition flex items-center gap-2">
+      <i data-lucide="save" class="w-4 h-4"></i> 保存设置
+    </button>
+  </form>
+</div>
+`, currentPage: 'settings' }) %>

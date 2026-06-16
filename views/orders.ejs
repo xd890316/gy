@@ -1,0 +1,112 @@
+<%- include('layout', { body: `
+<div class="max-w-7xl mx-auto">
+  <div class="flex items-center justify-between mb-6">
+    <div>
+      <h1 class="text-2xl font-bold text-slate-800">工单管理</h1>
+      <p class="text-slate-500 text-sm mt-1">查看和管理所有维修工单</p>
+    </div>
+    <a href="/orders/create" class="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-sm transition flex items-center gap-2">
+      <i data-lucide="plus" class="w-4 h-4"></i> 新建工单
+    </a>
+  </div>
+
+  <% if (query.success) { %><div class="bg-green-50 border border-green-200 text-green-700 px-4 py-3 rounded-lg mb-4 text-sm"><%= query.success %></div><% } %>
+
+  <!-- 筛选 -->
+  <div class="bg-white rounded-xl border border-slate-200 p-4 mb-4">
+    <form method="GET" class="flex flex-wrap gap-3 items-end">
+      <div>
+        <label class="block text-xs text-slate-500 mb-1">状态</label>
+        <select name="status" class="border border-slate-300 rounded-lg px-3 py-2 text-sm focus:ring-1 focus:ring-blue-500 focus:border-blue-500">
+          <option value="">全部</option>
+          <option value="待处理" <%= query.status === '待处理' ? 'selected' : '' %>>待处理</option>
+          <option value="维修中" <%= query.status === '维修中' ? 'selected' : '' %>>维修中</option>
+          <option value="已完成" <%= query.status === '已完成' ? 'selected' : '' %>>已完成</option>
+          <option value="已取消" <%= query.status === '已取消' ? 'selected' : '' %>>已取消</option>
+        </select>
+      </div>
+      <div>
+        <label class="block text-xs text-slate-500 mb-1">维修类型</label>
+        <select name="type" class="border border-slate-300 rounded-lg px-3 py-2 text-sm focus:ring-1 focus:ring-blue-500 focus:border-blue-500">
+          <option value="">全部</option>
+          <option value="电脑故障" <%= query.type === '电脑故障' ? 'selected' : '' %>>电脑故障</option>
+          <option value="打印机" <%= query.type === '打印机' ? 'selected' : '' %>>打印机</option>
+          <option value="网络故障" <%= query.type === '网络故障' ? 'selected' : '' %>>网络故障</option>
+          <option value="监控故障" <%= query.type === '监控故障' ? 'selected' : '' %>>监控故障</option>
+        </select>
+      </div>
+      <div>
+        <label class="block text-xs text-slate-500 mb-1">师傅</label>
+        <select name="tech" class="border border-slate-300 rounded-lg px-3 py-2 text-sm focus:ring-1 focus:ring-blue-500 focus:border-blue-500">
+          <option value="">全部</option>
+          <% technicians.forEach(function(t) { %>
+            <option value="<%= t.name %>" <%= query.tech === t.name ? 'selected' : '' %>><%= t.name %></option>
+          <% }) %>
+        </select>
+      </div>
+      <div class="flex-1 min-w-[200px]">
+        <label class="block text-xs text-slate-500 mb-1">搜索</label>
+        <input type="text" name="keyword" placeholder="工单号/客户姓名/电话" value="<%= query.keyword || '' %>" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:ring-1 focus:ring-blue-500 focus:border-blue-500">
+      </div>
+      <button type="submit" class="px-4 py-2 bg-slate-700 hover:bg-slate-600 text-white rounded-lg text-sm transition">筛选</button>
+    </form>
+  </div>
+
+  <!-- 工单列表 -->
+  <div class="bg-white rounded-xl border border-slate-200 overflow-hidden">
+    <div class="overflow-x-auto">
+      <table class="w-full text-sm">
+        <thead>
+          <tr class="text-left text-slate-500 bg-slate-50 border-b border-slate-200">
+            <th class="px-4 py-3 font-medium">工单号</th>
+            <th class="px-4 py-3 font-medium">客户</th>
+            <th class="px-4 py-3 font-medium">设备</th>
+            <th class="px-4 py-3 font-medium">类型</th>
+            <th class="px-4 py-3 font-medium">紧急</th>
+            <th class="px-4 py-3 font-medium">师傅</th>
+            <th class="px-4 py-3 font-medium">状态</th>
+            <th class="px-4 py-3 font-medium">金额</th>
+            <th class="px-4 py-3 font-medium">创建时间</th>
+            <th class="px-4 py-3 font-medium">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          <% if (orders.length === 0) { %>
+            <tr><td colspan="10" class="px-4 py-12 text-center text-slate-400">暂无工单</td></tr>
+          <% } %>
+          <% orders.forEach(function(o) { %>
+            <tr class="border-b border-slate-50 hover:bg-slate-50 transition">
+              <td class="px-4 py-3 font-mono text-xs"><%= o.orderNo %></td>
+              <td class="px-4 py-3">
+                <div class="font-medium text-slate-800"><%= o.customerName %></div>
+                <div class="text-xs text-slate-400"><%= o.customerPhone %></div>
+              </td>
+              <td class="px-4 py-3 text-xs"><%= o.deviceType || '-' %><br><span class="text-slate-400"><%= o.deviceModel || '' %></span></td>
+              <td class="px-4 py-3"><span class="text-xs bg-slate-100 px-2 py-1 rounded"><%= o.repairType || '通用' %></span></td>
+              <td class="px-4 py-3">
+                <% if (o.urgency === '特急') { %><span class="text-xs text-red-600 font-semibold">特急</span>
+                <% } else if (o.urgency === '紧急') { %><span class="text-xs text-orange-600 font-semibold">紧急</span>
+                <% } else { %><span class="text-xs text-slate-400">普通</span><% } %>
+              </td>
+              <td class="px-4 py-3"><%= o.technician || '-' %></td>
+              <td class="px-4 py-3">
+                <% var sm = {'待处理':'bg-orange-100 text-orange-700','维修中':'bg-blue-100 text-blue-700','已完成':'bg-green-100 text-green-700','已取消':'bg-gray-100 text-gray-500'}; %>
+                <span class="status-badge <%= sm[o.status] || 'bg-gray-100' %>"><%= o.status %></span>
+                <% if (o.slaBreached) { %><span class="ml-1 text-xs text-red-500">⚠️</span><% } %>
+              </td>
+              <td class="px-4 py-3 font-medium">¥<%= (o.totalFee || 0).toFixed(2) %></td>
+              <td class="px-4 py-3 text-xs text-slate-500"><%= new Date(o.createdAt).toLocaleDateString('zh-CN') %></td>
+              <td class="px-4 py-3">
+                <a href="/orders/detail/<%= o.id %>" class="text-blue-600 hover:text-blue-500 text-xs">详情</a>
+                <% if (user.role === 'admin') { %>
+                  <a href="/orders/delete/<%= o.id %>" class="text-red-500 hover:text-red-400 text-xs ml-2" onclick="return confirm('确认删除？')">删除</a>
+                <% } %>
+              </td>
+            </tr>
+          <% }) %>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+`, currentPage: 'orders' }) %>

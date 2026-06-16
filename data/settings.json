@@ -1,0 +1,10 @@
+{
+  "storeName": "电脑维修服务中心",
+  "storePhone": "010-88888888",
+  "storeAddress": "北京市朝阳区科技路88号",
+  "slaHours": 24,
+  "aiModel": "deepseek-chat",
+  "aiApiKey": "",
+  "aiBaseUrl": "https://api.deepseek.com",
+  "reportTitle": "电脑维修服务中心"
+}

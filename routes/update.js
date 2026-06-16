@@ -12,15 +12,21 @@ if (!fs.existsSync(UPD_BACKUP_DIR)) fs.mkdirSync(UPD_BACKUP_DIR, { recursive: tr
 
 const OWNER = 'xd890316';
 const REPO = 'gydnnsh';
+const GH_TOKEN = process.env.GH_TOKEN || '';
 
-// GitHub API 辅助（无认证可读公开仓库）
+// GitHub API 辅助（带认证，5000次/小时限额）
 function github(method, endpoint, body) {
   return new Promise((resolve, reject) => {
     const opts = {
       hostname: 'api.github.com',
       path: '/repos/' + OWNER + '/' + REPO + endpoint,
       method,
-      headers: { 'User-Agent': 'update-module', 'Accept': 'application/vnd.github.v3+json', 'Content-Type': 'application/json' }
+      headers: { 
+        'Authorization': GH_TOKEN ? 'Bearer ' + GH_TOKEN : '',
+        'User-Agent': 'update-module', 
+        'Accept': 'application/vnd.github.v3+json', 
+        'Content-Type': 'application/json' 
+      }
     };
     const req = https.request(opts, res => {
       let d = ''; res.on('data', c => d += c); res.on('end', () => {

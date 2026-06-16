@@ -7529,20 +7529,10 @@ process.on('unhandledRejection', (reason) => {
 });
 
 // ========== 销售模块 ==========
-try { 
-  console.log('[销售] requirePerm type:', typeof requirePerm);
-  console.log('[销售] readData type:', typeof readData);
-  const fn = require('./routes/sales');
-  console.log('[销售] 模块加载成功，调用中...');
-  fn(app, { requirePerm, readData, saveData, logAction, html });
-  console.log('[销售] 路由注册完成');
-  // 验证注册
-  const count = app._router.stack.filter(r => r.route).length;
-  console.log('[销售] 当前总路由数:', count);
-} catch(e) { 
-  console.error('[销售] 加载失败:', e.message);
-  console.error(e.stack);
-}
+try { require('./routes/sales')(app, { requirePerm, readData, saveData, logAction, html }); } catch(e) { console.error('[销售模块] 加载失败:', e.message); }
+
+// ========== 远程更新模块 ==========
+try { require('./routes/update')(app, { requireAdmin, logAction }); } catch(e) { console.error('[更新模块] 加载失败:', e.message); }
 
 // ===== 404 处理 =====
 app.use((req, res) => {
@@ -7565,7 +7555,6 @@ app.use((err, req, res, next) => {
 });
 
 ensureAssets().then(() => {
-  console.log('[启动] ensureAssets 完成，正在注册路由...');
   app.listen(PORT, '0.0.0.0', () => {
     console.log('维修管理系统已启动');
     console.log('本地访问: http://localhost');

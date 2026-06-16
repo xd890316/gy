@@ -35,37 +35,48 @@ function github(method, endpoint, body) {
   });
 }
 
-// 获取当前 Git 信息（用 git CLI 本地操作）
-function gitLocal(args) {
+// 读取本地 Git 信息（直接读 .git 目录，不依赖 git 命令）
+function getLocalGitInfo() {
   try {
-    const gitPath = 'C:\\Users\\Administrator\\.workbuddy\\vendor\\PortableGit\\bin\\git.exe';
-    return execCmd(gitPath + ' ' + args, { cwd: APP_DIR, timeout: 10000, stdio: 'pipe' }).toString().trim();
-  } catch(e) { return ''; }
+    var headFile = path.join(APP_DIR, '.git', 'HEAD');
+    if (!fs.existsSync(headFile)) return null;
+    var head = fs.readFileSync(headFile, 'utf-8').trim();
+    // "ref: refs/heads/main" 或直接是一个 SHA
+    if (head.startsWith('ref: ')) {
+      var refPath = path.join(APP_DIR, '.git', head.slice(5));
+      if (fs.existsSync(refPath)) return { hash: fs.readFileSync(refPath, 'utf-8').trim().slice(0,7), ref: head.slice(5) };
+    }
+    return { hash: head.slice(0,7), ref: 'HEAD' };
+  } catch(e) { return null; }
 }
 
 // 检查更新
 app.get('/api/check-update', requireAdmin, function(req, res) {
   (async()=>{
     try {
-      var hash = gitLocal('rev-parse --short HEAD') || 'dev';
-      var date = gitLocal('log -1 --format=%cd --date=short') || '-';
-      var msg = gitLocal('log -1 --format=%s') || '-';
+      var local = getLocalGitInfo();
+      var hash = local ? local.hash : '?';
+      var date = local ? '?' : '-';
+      var msg = local ? '?' : '-';
       
-      // 通过 API 对比远程
+      // 通过 GitHub API 获取远程最新 commit
       try {
         var remoteCommits = await github('GET', '/commits?per_page=100');
-        var localSha = gitLocal('rev-parse HEAD') || '';
+        var latest = remoteCommits[0];
         var behind = 0;
-        for (var c of remoteCommits) {
-          if (c.sha === localSha) break;
-          behind++;
+        if (local) {
+          for (var c of remoteCommits) {
+            if (c.sha.startsWith(local.hash)) break;
+            behind++;
+          }
         }
-        res.json({ ok: true, version: 'V1.0.0', hash, date, message: msg, behind, hasUpdate: behind > 0 });
+        res.json({ ok: true, version: 'V1.0.0', hash: local?local.hash:'?', date: latest.commit.author.date.slice(0,10), message: latest.commit.message.split('\n')[0], behind, hasUpdate: behind > 0 });
       } catch(e) {
-        res.json({ ok: true, version: 'V1.0.0', hash, date, message: msg, behind: 0, hasUpdate: false });
+        // API 失败，只返回本地信息
+        res.json({ ok: true, version: 'V1.0.0', hash: local?local.hash:'?', date: date, message: msg, behind: 0, hasUpdate: false });
       }
     } catch(e) {
-      res.json({ ok: true, version: 'V1.0.0', hash: 'dev', date: '-', message: '非 Git 模式', behind: 0, hasUpdate: false });
+      res.json({ ok: true, version: 'V1.0.0', hash: '?', date: '-', message: '无法获取', behind: 0, hasUpdate: false });
     }
   })();
 });
@@ -93,12 +104,13 @@ app.post('/api/do-update', requireAdmin, function(req, res) {
 
       // 2. 获取远程最新 commit 信息
       var remoteCommits = await github('GET', '/commits?per_page=100');
-      var localSha = gitLocal('rev-parse HEAD') || '';
+      var local = getLocalGitInfo();
+      var localSha = local ? local.hash : '';
       var behind = 0;
       var latestSha = '';
       for (var c of remoteCommits) {
         if (!latestSha) latestSha = c.sha;
-        if (c.sha === localSha) break;
+        if (c.sha.startsWith(localSha)) break;
         behind++;
       }
       if (behind === 0) return res.json({ ok: true, message: '已是最新版本', reload: false });
@@ -138,7 +150,19 @@ app.post('/api/do-update', requireAdmin, function(req, res) {
 
       logAction(req.session.user.name, '远程更新', '从 ' + behind + ' 个提交后更新');
       res.json({ ok: true, message: '更新成功（' + behind + ' 个提交），系统即将重启', reload: true });
-      setTimeout(function(){ process.exit(0); }, 1500);
+      setTimeout(function(){
+        // 尝试通过 start.bat 自动重启（批处理循环模式）
+        var batPath = path.join(APP_DIR, 'start.bat');
+        if (fs.existsSync(batPath)) {
+          try { require('child_process').spawn('cmd', ['/c','start','"维修管理系统-重启中"','/b',batPath], {detached:true,stdio:'ignore',windowsHide:true,cwd:APP_DIR}).unref(); } catch(e) {}
+          // 等新进程启动后再退出
+          setTimeout(function(){ process.exit(0); }, 2000);
+        } else {
+          // 无线启动脚本，直接重启
+          try { require('child_process').spawn('node', ['app.js'], {detached:true,stdio:'ignore',windowsHide:true,cwd:APP_DIR}).unref(); } catch(e) {}
+          setTimeout(function(){ process.exit(0); }, 2000);
+        }
+      }, 1500);
     } catch(e) {
       res.json({ ok: false, error: '更新失败: ' + e.message });
     }

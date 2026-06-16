@@ -37,8 +37,8 @@ const POSITION_MAP = {}; POSITIONS.forEach(p => POSITION_MAP[p.id] = p);
 
 // 权限定义：positionId → 权限列表
 const POSITION_PERMS = {
-  shop_manager: ['order:*','part:*','customer:*','finance:view','finance:export','purchase:*','transfer:*','knowledge:*','attendance:*','message:*','report:view','settings:view','user:view'],
-  deputy_manager: ['order:*','part:*','customer:*','finance:view','purchase:*','transfer:*','knowledge:*','attendance:*','message:*','report:view'],
+  shop_manager: ['order:*','part:*','customer:*','finance:view','finance:export','purchase:*','transfer:*','knowledge:*','attendance:*','message:*','report:view','settings:view','user:view','sale:*'],
+  deputy_manager: ['order:*','part:*','customer:*','finance:view','purchase:*','transfer:*','knowledge:*','attendance:*','message:*','report:view','sale:*'],
   senior_tech: ['order:view','order:edit','order:create','part:view','customer:view','knowledge:*','attendance:*','message:*'],
   tech: ['order:view','order:edit','order:create','part:view','customer:view','knowledge:view','attendance:*','message:*'],
   staff: ['order:view','order:create','part:view','customer:view','attendance:*','message:*'],
@@ -236,7 +236,7 @@ function migrateToShards() {
       parts:'parts', customers:'customers', orders:'orders',
       deliveries:'deliveries', quotations:'quotations', purchases:'purchases',
       messages:'messages', bulletins:'bulletins', suppliers:'suppliers',
-      activityLog:'activityLog', transfers:'transfers', knowledge:'knowledge', attendance:'attendance'
+      activityLog:'activityLog', transfers:'transfers', knowledge:'knowledge', attendance:'attendance', sales:'sales'
     };
     for (const [key, shard] of Object.entries(shardMap)) {
       if (oldData[key] !== undefined) {
@@ -274,6 +274,7 @@ function readData() {
     transfers: loadShard('transfers'),
     knowledge: loadShard('knowledge'),
     attendance: loadShard('attendance'),
+    sales: loadShard('sales'),
     wechatBindings: core.wechatBindings || []
   };
   // 刷新权限缓存（支持自定义职位权限配置）
@@ -296,7 +297,7 @@ function readData() {
 function saveData(data) {
   shardCache.core = { users: data.users||[], settings: data.settings||{}, technicians: data.technicians||[], stores: data.stores||[], wechatBindings: data.wechatBindings||[] };
   saveShard('core');
-  ['orders','deliveries','quotations','purchases','parts','customers','messages','bulletins','suppliers','activityLog','transfers','knowledge','attendance'].forEach(n => {
+  ['orders','deliveries','quotations','purchases','parts','customers','messages','bulletins','suppliers','activityLog','transfers','knowledge','attendance','sales'].forEach(n => {
     if (data[n] !== undefined) { shardCache[n] = data[n]; saveShard(n); }
   });
 }
@@ -363,6 +364,7 @@ function initData() {
       transfers: [], // 门店调货单
       knowledge: [], // 维修知识库
       attendance: [], // 员工考勤
+      sales: [], // 销售记录
       stores: [{ id: 'default', name: '总店', address: '', phone: '', manager: '', createdAt: new Date().toISOString() }],
       settings: { storeName: '电脑维修服务中心', storePhone: '010-88888888', storeAddress: '北京市朝阳区科技路88号', slaHours: 24, aiModel: 'deepseek-chat', aiApiKey: '', aiBaseUrl: 'https://api.deepseek.com', reportTitle: '电脑维修服务中心' },
       bulletins: [],
@@ -1382,6 +1384,20 @@ function html(title, content, user) {
       ${hasPermission(user,'user:view') ? '<a href="/users" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #f59e0b\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(245,158,11,.2);color:#fbbf24"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197m13.5-9a2.5 2.5 0 11-5 0 2.5 2.5 0 015 0z"/></svg></span><span>用户管理</span></a>' : ''}
       ${user.role==='admin' ? '<a href="/positions" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #a855f7\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(168,85,247,.2);color:#c084fc"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg></span><span>职位与权限</span></a>' : ''}
       ${user.role==='admin' ? '<a href="/logs" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #ec4899\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(236,72,153,.2);color:#f472b6"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg></span><span>操作日志</span></a>' : ''}
+      </div>
+      </div>
+      ` : ''}
+
+      ${hasPermission(user,'sale:*') ? `
+      <div class="nav-group">
+        <div onclick="toggleNavGroup(this)" class="flex items-center gap-2 px-3 pt-3 pb-1.5 cursor-pointer select-none">
+          <div class="w-1 h-3 rounded-full" style="background:linear-gradient(180deg,#f97316,#fb923c)"></div>
+          <span class="text-[10px] font-semibold text-white/40 tracking-wider flex-1">销售管理</span>
+          <span class="arrow open text-white/30 text-[10px]">▼</span>
+        </div>
+        <div class="nav-items">
+      <a href="/sales" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #f97316\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(249,115,22,.2);color:#fb923c"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg></span><span>销售列表</span></a>
+      <a href="/sale/create" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #22c55e\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(34,197,94,.2);color:#4ade80"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6m0 0v6m0-6h6m-6 0H6"/></svg></span><span>新建销售</span></a>
       </div>
       </div>
       ` : ''}
@@ -3971,7 +3987,10 @@ const ALL_PERM_ITEMS = [
   { id: 'message:*', name: '内部通讯', group: '人事管理' },
   { id: 'report:view', name: '查看报表', group: '数据分析' },
   { id: 'settings:view', name: '系统设置查看', group: '系统管理' },
-  { id: 'user:view', name: '用户与师傅管理', group: '系统管理' }
+  { id: 'user:view', name: '用户与师傅管理', group: '系统管理' },
+  { id: 'sale:*', name: '销售管理', group: '业务管理' },
+  { id: 'sale:view', name: '查看销售', group: '业务管理' },
+  { id: 'sale:create', name: '创建销售', group: '业务管理' }
 ];
 
 // ========== 职位权限管理页面 ==========
@@ -7509,6 +7528,22 @@ process.on('unhandledRejection', (reason) => {
   console.error('[警告] 未处理的Promise拒绝:', reason instanceof Error ? reason.stack : reason);
 });
 
+// ========== 销售模块 ==========
+try { 
+  console.log('[销售] requirePerm type:', typeof requirePerm);
+  console.log('[销售] readData type:', typeof readData);
+  const fn = require('./routes/sales');
+  console.log('[销售] 模块加载成功，调用中...');
+  fn(app, { requirePerm, readData, saveData, logAction, html });
+  console.log('[销售] 路由注册完成');
+  // 验证注册
+  const count = app._router.stack.filter(r => r.route).length;
+  console.log('[销售] 当前总路由数:', count);
+} catch(e) { 
+  console.error('[销售] 加载失败:', e.message);
+  console.error(e.stack);
+}
+
 // ===== 404 处理 =====
 app.use((req, res) => {
   if (req.method === 'GET') {
@@ -7530,6 +7565,7 @@ app.use((err, req, res, next) => {
 });
 
 ensureAssets().then(() => {
+  console.log('[启动] ensureAssets 完成，正在注册路由...');
   app.listen(PORT, '0.0.0.0', () => {
     console.log('维修管理系统已启动');
     console.log('本地访问: http://localhost');

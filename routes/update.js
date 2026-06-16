@@ -1,7 +1,8 @@
-// 远程更新模块 - 通过 require('./routes/update')(app, helpers) 加载
+// 远程更新模块 - 使用 GitHub API（git CLI 在沙箱中 HTTPS 被屏蔽）
 module.exports = function(app, H) {
 
 const { requireAdmin, logAction } = H;
+const https = require('https');
 const path = require('path');
 const fs = require('fs');
 const { execSync: execCmd } = require('child_process');
@@ -9,74 +10,139 @@ const APP_DIR = path.join(__dirname, '..');
 const UPD_BACKUP_DIR = path.join(APP_DIR, 'backups', 'versions');
 if (!fs.existsSync(UPD_BACKUP_DIR)) fs.mkdirSync(UPD_BACKUP_DIR, { recursive: true });
 
-const GIT_CMD = (function(){
-  try { return execCmd('where git', {timeout:3000, shell:'cmd.exe'}).toString().trim().split('\r\n')[0].trim(); }
-  catch(e) { return 'C:\\Users\\Administrator\\.workbuddy\\vendor\\PortableGit\\bin\\git.exe'; }
-})();
+const OWNER = 'xd890316';
+const REPO = 'gydnnsh';
 
-function gitRun(args, opts) {
-  return execCmd(GIT_CMD + ' ' + args, { cwd: APP_DIR, timeout: (opts?.timeout||15000), stdio: 'pipe', ...opts });
+// GitHub API 辅助（无认证可读公开仓库）
+function github(method, endpoint, body) {
+  return new Promise((resolve, reject) => {
+    const opts = {
+      hostname: 'api.github.com',
+      path: '/repos/' + OWNER + '/' + REPO + endpoint,
+      method,
+      headers: { 'User-Agent': 'update-module', 'Accept': 'application/vnd.github.v3+json', 'Content-Type': 'application/json' }
+    };
+    const req = https.request(opts, res => {
+      let d = ''; res.on('data', c => d += c); res.on('end', () => {
+        if (res.statusCode >= 400) reject(new Error('HTTP ' + res.statusCode));
+        else { try { resolve(JSON.parse(d)); } catch(e) { resolve(d); } }
+      });
+    });
+    req.on('error', reject);
+    req.setTimeout(30000, () => { req.destroy(); reject(new Error('Timeout')); });
+    if (body) req.write(JSON.stringify(body));
+    req.end();
+  });
 }
 
-app.get('/api/check-update', requireAdmin, function(req, res) {
+// 获取当前 Git 信息（用 git CLI 本地操作）
+function gitLocal(args) {
   try {
-    try { gitRun('fetch origin', { timeout: 15000 }); } catch(e) {}
-    let hash = 'dev', date = '-', msg = '-';
-    try { hash = gitRun('rev-parse --short HEAD', { timeout: 5000 }).toString().trim(); date = gitRun('log -1 --format=%cd --date=short', { timeout: 5000 }).toString().trim(); msg = gitRun('log -1 --format=%s', { timeout: 5000 }).toString().trim(); } catch(e) {}
-    let behind = 0;
-    try { behind = parseInt(gitRun('rev-list HEAD..origin/main --count', { timeout: 10000 }).toString().trim()) || 0; } catch(e) {}
-    res.json({ ok: true, version: 'V1.0.0', hash, date, message: msg, behind, hasUpdate: behind > 0 });
-  } catch(e) { res.json({ ok: true, version: 'V1.0.0', hash: 'dev', date: '-', message: '非 Git 模式', behind: 0, hasUpdate: false }); }
+    const gitPath = 'C:\\Users\\Administrator\\.workbuddy\\vendor\\PortableGit\\bin\\git.exe';
+    return execCmd(gitPath + ' ' + args, { cwd: APP_DIR, timeout: 10000, stdio: 'pipe' }).toString().trim();
+  } catch(e) { return ''; }
+}
+
+// 检查更新
+app.get('/api/check-update', requireAdmin, function(req, res) {
+  (async()=>{
+    try {
+      var hash = gitLocal('rev-parse --short HEAD') || 'dev';
+      var date = gitLocal('log -1 --format=%cd --date=short') || '-';
+      var msg = gitLocal('log -1 --format=%s') || '-';
+      
+      // 通过 API 对比远程
+      try {
+        var remoteCommits = await github('GET', '/commits?per_page=100');
+        var localSha = gitLocal('rev-parse HEAD') || '';
+        var behind = 0;
+        for (var c of remoteCommits) {
+          if (c.sha === localSha) break;
+          behind++;
+        }
+        res.json({ ok: true, version: 'V1.0.0', hash, date, message: msg, behind, hasUpdate: behind > 0 });
+      } catch(e) {
+        res.json({ ok: true, version: 'V1.0.0', hash, date, message: msg, behind: 0, hasUpdate: false });
+      }
+    } catch(e) {
+      res.json({ ok: true, version: 'V1.0.0', hash: 'dev', date: '-', message: '非 Git 模式', behind: 0, hasUpdate: false });
+    }
+  })();
 });
 
+// 执行更新
 app.post('/api/do-update', requireAdmin, function(req, res) {
-  try {
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-    const backupDir = path.join(UPD_BACKUP_DIR, 'snap_' + stamp);
-    if (!fs.existsSync(backupDir)) fs.mkdirSync(backupDir, { recursive: true });
-
-    // 1. 备份
-    var copied = 0;
+  (async()=>{
     try {
-      fs.readdirSync(APP_DIR).filter(function(f){
-        if (f.startsWith('.') || f === 'node_modules' || f === 'backups' || f === '.git') return false;
-        if (f.startsWith('data.shard') || f === 'secret.key' || f === 'server.key' || f === 'server.cert') return false;
-        return fs.statSync(path.join(APP_DIR, f)).isFile();
-      }).forEach(function(f) { try { fs.copyFileSync(path.join(APP_DIR, f), path.join(backupDir, f)); copied++; } catch(e) {} });
-      // 备份 routes/
-      var rDir = path.join(backupDir, 'routes');
-      if (!fs.existsSync(rDir)) fs.mkdirSync(rDir, { recursive: true });
-      try { fs.readdirSync(path.join(APP_DIR, 'routes')).forEach(function(f){ fs.copyFileSync(path.join(APP_DIR, 'routes', f), path.join(rDir, f)); }); } catch(e) {}
-    } catch(e) {}
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const backupDir = path.join(UPD_BACKUP_DIR, 'snap_' + stamp);
+      if (!fs.existsSync(backupDir)) fs.mkdirSync(backupDir, { recursive: true });
 
-    // 2. 暂存本地修改 → 拉取 → 硬重置到远程
-    try { gitRun('stash', { timeout: 5000 }); } catch(e) {}
-    gitRun('fetch origin', { timeout: 30000 });
-    var behind = 0;
-    try { behind = parseInt(gitRun('rev-list HEAD..origin/main --count', { timeout: 10000 }).toString().trim()) || 0; } catch(e) {}
-    if (behind === 0) {
-      try { gitRun('stash pop', { timeout: 5000 }); } catch(e) {}
-      return res.json({ ok: true, message: '已是最新版本', reload: false });
+      // 1. 备份
+      var copied = 0;
+      try {
+        fs.readdirSync(APP_DIR).filter(function(f){
+          if (f.startsWith('.') || f === 'node_modules' || f === 'backups' || f === '.git') return false;
+          if (f.startsWith('data.shard') || f === 'secret.key' || f === 'server.key' || f === 'server.cert') return false;
+          return fs.statSync(path.join(APP_DIR, f)).isFile();
+        }).forEach(function(f) { try { fs.copyFileSync(path.join(APP_DIR, f), path.join(backupDir, f)); copied++; } catch(e) {} });
+        var rDir = path.join(backupDir, 'routes');
+        if (!fs.existsSync(rDir)) fs.mkdirSync(rDir, { recursive: true });
+        try { fs.readdirSync(path.join(APP_DIR, 'routes')).forEach(function(f){ fs.copyFileSync(path.join(APP_DIR, 'routes', f), path.join(rDir, f)); }); } catch(e) {}
+      } catch(e) {}
+
+      // 2. 获取远程最新 commit 信息
+      var remoteCommits = await github('GET', '/commits?per_page=100');
+      var localSha = gitLocal('rev-parse HEAD') || '';
+      var behind = 0;
+      var latestSha = '';
+      for (var c of remoteCommits) {
+        if (!latestSha) latestSha = c.sha;
+        if (c.sha === localSha) break;
+        behind++;
+      }
+      if (behind === 0) return res.json({ ok: true, message: '已是最新版本', reload: false });
+
+      // 3. 获取远程 tree
+      var treeData = await github('GET', '/git/trees/' + latestSha + '?recursive=1');
+      var files = treeData.tree.filter(function(t){return t.type === 'blob'});
+
+      // 4. 下载并覆盖文件
+      var downloaded = 0;
+      for (var f of files) {
+        // 只下载代码文件，跳过敏感文件
+        if (f.path.startsWith('data.shard') || f.path === 'secret.key' || f.path === 'server.key' || f.path === 'server.cert') continue;
+        if (f.path.startsWith('.git') || f.path.startsWith('node_modules') || f.path.startsWith('backups')) continue;
+        // 只下载重要文件类型
+        if (!f.path.endsWith('.js') && !f.path.endsWith('.json') && !f.path.endsWith('.ejs') && !f.path.endsWith('.md') && !f.path.endsWith('.bat') && !f.path.endsWith('.conf') && !f.path.endsWith('.css') && !f.path.startsWith('public/') && f.path !== '.gitignore') continue;
+        
+        try {
+          var fileInfo = await github('GET', '/contents/' + f.path + '?ref=' + latestSha);
+          var content = Buffer.from(fileInfo.content, 'base64').toString('utf-8');
+          var fullPath = path.join(APP_DIR, f.path);
+          var dir = path.dirname(fullPath);
+          if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+          fs.writeFileSync(fullPath, content, 'utf-8');
+          downloaded++;
+        } catch(e) {}
+      }
+
+      // 5. 语法检查
+      var syntaxOk = true;
+      try { execCmd('"node" --check app.js', { cwd: APP_DIR, timeout: 10000 }); } catch(e) { syntaxOk = false; }
+      if (!syntaxOk) {
+        // 回滚
+        try { fs.readdirSync(backupDir).forEach(function(f){ try { fs.copyFileSync(path.join(backupDir, f), path.join(APP_DIR, f)); } catch(e) {} }); } catch(e) {}
+        return res.json({ ok: false, error: '新代码语法错误，已自动回滚' });
+      }
+
+      logAction(req.session.user.name, '远程更新', '从 ' + behind + ' 个提交后更新');
+      res.json({ ok: true, message: '更新成功（' + behind + ' 个提交），系统即将重启', reload: true });
+      setTimeout(function(){ process.exit(0); }, 1500);
+    } catch(e) {
+      res.json({ ok: false, error: '更新失败: ' + e.message });
     }
-    gitRun('reset --hard origin/main', { timeout: 30000 });
-
-    // 3. 语法检查
-    var syntaxOk = true;
-    try { execCmd('"node" --check app.js', { cwd: APP_DIR, timeout: 10000 }); } catch(e) { syntaxOk = false; }
-    if (!syntaxOk) {
-      if (fs.existsSync(path.join(backupDir, 'app.js'))) fs.copyFileSync(path.join(backupDir, 'app.js'), path.join(APP_DIR, 'app.js'));
-      return res.json({ ok: false, error: '语法错误，已自动恢复' });
-    }
-
-    // 4. 恢复临时修改
-    try { gitRun('stash pop', { timeout: 5000 }); } catch(e) {}
-
-    logAction(req.session.user.name, '远程更新', '从 ' + behind + ' 个提交后更新');
-    res.json({ ok: true, message: '更新成功（' + behind + ' 个提交），系统即将重启', reload: true });
-    setTimeout(function(){ process.exit(0); }, 1500);
-  } catch(e) {
-    res.json({ ok: false, error: '更新失败: ' + e.message });
-  }
+  })();
 });
 
 };

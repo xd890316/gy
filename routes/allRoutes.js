@@ -14,7 +14,7 @@ module.exports = function(app, H) {
 // 从 H 中解构所有需要的方法和变量
 const {
   requireAuth, requirePerm, requireAdmin, requireAnyUser, requireTech,
-  readData, saveData, logAction, hasPermission, sanitize,
+  readData, saveData, logAction, hasPermission, sanitize, html,
   APP_VERSION, PORT, HTTPS_PORT,
   upload, loginLimiter, tailwindSrc
 } = H;

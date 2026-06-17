@@ -1,7 +1,7 @@
 // 远程更新模块 - 使用 GitHub API（git CLI 在沙箱中 HTTPS 被屏蔽）
 module.exports = function(app, H) {
 
-const { requireAdmin, logAction } = H;
+const { requireAdmin, logAction, hotReloadRoutes } = H;
 const https = require('https');
 const path = require('path');
 const fs = require('fs');
@@ -187,24 +187,32 @@ app.post('/api/do-update', requireAdmin, function(req, res) {
         return res.json({ ok: false, error: '新代码语法错误，已自动回滚' });
       }
 
-      // 6. 写入版本标记文件（使用远程完整 SHA，确保与远程直接匹配）
+      // 6. 写入版本标记文件
       try { fs.writeFileSync(VERSION_FILE, latestSha, 'utf-8'); } catch(e) { console.error('[更新] 版本文件写入失败:', e.message); }
 
       logAction(req.session.user.name, '远程更新', '从 ' + behind + ' 个提交后更新');
-      res.json({ ok: true, message: '更新成功（' + behind + ' 个提交），系统即将重启', reload: true });
-      setTimeout(function(){
-        // 尝试通过 start.bat 自动重启（批处理循环模式）
-        var batPath = path.join(APP_DIR, 'start.bat');
-        if (fs.existsSync(batPath)) {
-          try { require('child_process').spawn('cmd', ['/c','start','"维修管理系统-重启中"','/b',batPath], {detached:true,stdio:'ignore',windowsHide:true,cwd:APP_DIR,env:{...process.env}}).unref(); } catch(e) {}
-          // 等新进程启动后再退出
-          setTimeout(function(){ process.exit(0); }, 3000);
-        } else {
-          // 无线启动脚本，直接重启（传递环境变量确保 GH_TOKEN 可用）
-          try { require('child_process').spawn('node', ['app.js'], {detached:true,stdio:'ignore',windowsHide:true,cwd:APP_DIR,env:{...process.env}}).unref(); } catch(e) {}
-          setTimeout(function(){ process.exit(0); }, 3000);
-        }
-      }, 1500);
+
+      // 7. 热重载路由模块（无需重启服务器）
+      var reloadOk = false;
+      if (typeof hotReloadRoutes === 'function') {
+        try { hotReloadRoutes(); reloadOk = true; } catch(e) { console.error('[更新] 热重载失败:', e.message); }
+      }
+      if (reloadOk) {
+        res.json({ ok: true, message: '更新成功（' + behind + ' 个提交），无需重启', reload: false });
+      } else {
+        // 降级：重启方式
+        res.json({ ok: true, message: '更新成功（' + behind + ' 个提交），正在重启', reload: true });
+        setTimeout(function(){
+          var batPath = path.join(APP_DIR, 'start.bat');
+          if (fs.existsSync(batPath)) {
+            try { require('child_process').spawn('cmd', ['/c','start','"维修管理系统-重启中"','/b',batPath], {detached:true,stdio:'ignore',windowsHide:true,cwd:APP_DIR,env:{...process.env}}).unref(); } catch(e) {}
+            setTimeout(function(){ process.exit(0); }, 3000);
+          } else {
+            try { require('child_process').spawn('node', ['app.js'], {detached:true,stdio:'ignore',windowsHide:true,cwd:APP_DIR,env:{...process.env}}).unref(); } catch(e) {}
+            setTimeout(function(){ process.exit(0); }, 3000);
+          }
+        }, 1500);
+      }
     } catch(e) {
       res.json({ ok: false, error: '更新失败: ' + e.message });
     }

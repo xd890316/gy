@@ -143,8 +143,8 @@ app.post('/api/do-update', requireAdmin, function(req, res) {
 
       // 2. 获取远程最新 commit 信息
       var remoteCommits = await github('GET', '/commits?per_page=100');
-      var local = getLocalGitInfo();
-      var localSha = local ? local.hash : '';
+      var local = getLocalUpdateVer();
+      var localSha = local ? local.slice(0,7) : '';
       var behind = 0;
       var latestSha = '';
       for (var c of remoteCommits) {

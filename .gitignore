@@ -31,6 +31,7 @@ bin/
 data.json.*
 data/data.*.json
 
-# OS 文件
+# 运行时版本标记
+.app_version
 Thumbs.db
 .DS_Store

@@ -13,6 +13,22 @@ if (!fs.existsSync(UPD_BACKUP_DIR)) fs.mkdirSync(UPD_BACKUP_DIR, { recursive: tr
 const OWNER = 'xd890316';
 const REPO = 'gydnnsh';
 const GH_TOKEN = process.env.GH_TOKEN || '';
+const VERSION_FILE = path.join(APP_DIR, '.app_version');
+
+// 读取本地已更新版本（保存的是远程 SHA，与远程直接匹配）
+function getLocalUpdateVer() {
+  try {
+    if (fs.existsSync(VERSION_FILE)) { var v = fs.readFileSync(VERSION_FILE, 'utf-8').trim(); if (v) return v; }
+  } catch(e) {}
+  // 降级：从 .git 读取
+  try {
+    var hf = path.join(APP_DIR, '.git', 'HEAD');
+    if (!fs.existsSync(hf)) return '';
+    var h = fs.readFileSync(hf, 'utf-8').trim();
+    if (h.startsWith('ref: ')) { var rp = path.join(APP_DIR, '.git', h.slice(5)); if (fs.existsSync(rp)) return fs.readFileSync(rp, 'utf-8').trim().slice(0,7); }
+    return h.slice(0,7);
+  } catch(e) { return ''; }
+}
 
 // GitHub API 辅助（带认证，5000次/小时限额）
 function github(method, endpoint, body) {
@@ -60,26 +76,22 @@ function getLocalGitInfo() {
 app.get('/api/check-update', requireAdmin, function(req, res) {
   (async()=>{
     try {
-      var local = getLocalGitInfo();
-      var hash = local ? local.hash : '?';
-      var date = local ? '?' : '-';
-      var msg = local ? '?' : '-';
+      var localVer = getLocalUpdateVer();
+      var hash = localVer ? localVer.slice(0,7) : '?';
       
       // 通过 GitHub API 获取远程最新 commit
       try {
         var remoteCommits = await github('GET', '/commits?per_page=100');
         var latest = remoteCommits[0];
+        var latestSha = latest.sha;
         var behind = 0;
-        if (local) {
-          for (var c of remoteCommits) {
-            if (c.sha === local.hash || c.sha.startsWith(local.hash)) break;
-            behind++;
-          }
+        for (var c of remoteCommits) {
+          if (c.sha === localVer || c.sha.startsWith(localVer)) break;
+          behind++;
         }
-        res.json({ ok: true, version: 'V1.0.0', hash: local?local.hash:'?', date: latest.commit.author.date.slice(0,10), message: latest.commit.message.split('\n')[0], behind, hasUpdate: behind > 0 });
+        res.json({ ok: true, version: 'V2.0.0', hash: localVer ? localVer.slice(0,7) : '?', date: latest.commit.author.date.slice(0,10), message: latest.commit.message.split('\n')[0], behind, hasUpdate: behind > 0 });
       } catch(e) {
-        // API 失败，只返回本地信息
-        res.json({ ok: true, version: 'V1.0.0', hash: local?local.hash:'?', date: date, message: msg, behind: 0, hasUpdate: false });
+        res.json({ ok: true, version: 'V2.0.0', hash: localVer ? localVer.slice(0,7) : '?', date: '-', message: '无法获取远程信息', behind: 0, hasUpdate: false });
       }
     } catch(e) {
       res.json({ ok: true, version: 'V1.0.0', hash: '?', date: '-', message: '无法获取', behind: 0, hasUpdate: false });
@@ -154,15 +166,8 @@ app.post('/api/do-update', requireAdmin, function(req, res) {
         return res.json({ ok: false, error: '新代码语法错误，已自动回滚' });
       }
 
-      // 6. 更新本地 git ref，避免更新后仍提示可更新
-      try {
-        var headRef = path.join(APP_DIR, '.git', 'refs', 'heads', 'main');
-        var gitDir = path.dirname(headRef);
-        if (!fs.existsSync(gitDir)) fs.mkdirSync(gitDir, { recursive: true });
-        fs.writeFileSync(headRef, latestSha + '\n', 'utf-8');
-        // 同步更新 .git/HEAD
-        fs.writeFileSync(path.join(APP_DIR, '.git', 'HEAD'), 'ref: refs/heads/main\n', 'utf-8');
-      } catch(e) { console.error('[更新] Git ref 更新失败:', e.message); }
+      // 6. 写入版本标记文件（使用远程完整 SHA，确保与远程直接匹配）
+      try { fs.writeFileSync(VERSION_FILE, latestSha, 'utf-8'); } catch(e) { console.error('[更新] 版本文件写入失败:', e.message); }
 
       logAction(req.session.user.name, '远程更新', '从 ' + behind + ' 个提交后更新');
       res.json({ ok: true, message: '更新成功（' + behind + ' 个提交），系统即将重启', reload: true });

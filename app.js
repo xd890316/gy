@@ -7561,11 +7561,24 @@ process.on('unhandledRejection', (reason) => {
 });
 
 // ========== 热更新支持 ==========
-// 重载所有路由模块（更新后不重启服务器）
+// 重载路由模块（仅移除模块注册的路由，保留 app.js 内联路由）
 function hotReloadRoutes() {
-  // 清除所有 Express 路由层，保留中间件（session、静态文件等）
+  // 被路由模块注册的路径前缀（只移除这些，不动 app.js 内联路由）
+  var modulePaths = [
+    '/api/check-update', '/api/do-update',
+    '/chat', '/tech/chat', '/api/chat/',
+    '/sales', '/sale/', '/api/sale/', '/api/sales/'
+  ];
   if (app._router && app._router.stack) {
-    app._router.stack = app._router.stack.filter(function(l){ return !l.route; });
+    app._router.stack = app._router.stack.filter(function(l){
+      if (!l.route) return true; // 保留中间件
+      var p = l.route.path;
+      // 检查是否属于模块路由
+      for (var i = 0; i < modulePaths.length; i++) {
+        if (p.indexOf(modulePaths[i]) === 0) return false; // 移除
+      }
+      return true; // 保留
+    });
   }
   // 清除模块缓存
   var modules = ['./routes/sales', './routes/chat', './routes/update'];

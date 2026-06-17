@@ -72,7 +72,7 @@ app.get('/api/check-update', requireAdmin, function(req, res) {
         var behind = 0;
         if (local) {
           for (var c of remoteCommits) {
-            if (c.sha.startsWith(local.hash)) break;
+            if (c.sha === local.hash || c.sha.startsWith(local.hash)) break;
             behind++;
           }
         }
@@ -153,6 +153,16 @@ app.post('/api/do-update', requireAdmin, function(req, res) {
         try { fs.readdirSync(backupDir).forEach(function(f){ try { fs.copyFileSync(path.join(backupDir, f), path.join(APP_DIR, f)); } catch(e) {} }); } catch(e) {}
         return res.json({ ok: false, error: '新代码语法错误，已自动回滚' });
       }
+
+      // 6. 更新本地 git ref，避免更新后仍提示可更新
+      try {
+        var headRef = path.join(APP_DIR, '.git', 'refs', 'heads', 'main');
+        var gitDir = path.dirname(headRef);
+        if (!fs.existsSync(gitDir)) fs.mkdirSync(gitDir, { recursive: true });
+        fs.writeFileSync(headRef, latestSha + '\n', 'utf-8');
+        // 同步更新 .git/HEAD
+        fs.writeFileSync(path.join(APP_DIR, '.git', 'HEAD'), 'ref: refs/heads/main\n', 'utf-8');
+      } catch(e) { console.error('[更新] Git ref 更新失败:', e.message); }
 
       logAction(req.session.user.name, '远程更新', '从 ' + behind + ' 个提交后更新');
       res.json({ ok: true, message: '更新成功（' + behind + ' 个提交），系统即将重启', reload: true });

@@ -859,6 +859,7 @@ const allRoutesH = {
   requireAuth: requireAuth, requirePerm: requirePerm, requireAdmin: requireAdmin,
   requireAnyUser: requireAnyUser, requireTech: requireTech,
   readData: readData, saveData: saveData, logAction: logAction, hasPermission: hasPermission, sanitize: sanitize,
+  html: html,
   APP_VERSION: APP_VERSION, PORT: PORT, HTTPS_PORT: HTTPS_PORT,
   upload: upload, loginLimiter: loginLimiter,
   tailwindSrc: tailwindSrc

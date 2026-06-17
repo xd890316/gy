@@ -21,7 +21,7 @@ app.post('/login', loginLimiter);
 app.post('/tech-login', loginLimiter);
 const PORT = parseInt(process.env.PORT) || 80;
 const HTTPS_PORT = parseInt(process.env.HTTPS_PORT) || 3443;
-const APP_VERSION = 'V1.0.0';
+const APP_VERSION = 'V2.0.0';
 const SESSION_SECRET = process.env.SESSION_SECRET || ('repair-system-' + crypto.randomBytes(16).toString('hex'));
 const NODE_ENV = process.env.NODE_ENV || 'development';
 
@@ -741,7 +741,8 @@ app.get('/tech/dashboard', requireTech, (req, res) => {
     <nav class="flex-1 p-3 space-y-1">
       <a href="/tech/dashboard" class="flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm bg-white/10">我的工单</a>
       <a href="/tech/profile" class="flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm hover:bg-white/10">我的绩效</a>
-      <a href="/tech/messages" class="flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm hover:bg-white/10">📨 消息<span id="techMsgBadge" class="ml-auto hidden px-1.5 py-0.5 rounded-full bg-red-500 text-white text-[10px] font-bold">0</span></a>
+      <a href="/tech/chat" class="flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm hover:bg-white/10">💬 通讯</a>
+      <a href="/tech/chat" class="flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm hover:bg-white/10">💬 通讯</a>
       <a href="/tech/chat" class="flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm hover:bg-white/10">💬 通讯</a>
       <a href="/tech/purchases" class="flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm hover:bg-white/10">📦 订货查询</a>
       <a href="/tech/knowledge" class="flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm hover:bg-white/10">📚 维修知识库</a>
@@ -1059,6 +1060,10 @@ app.get('/tech/profile', requireTech, (req, res) => {
     <nav class="flex-1 p-3 space-y-1">
       <a href="/tech/dashboard" class="flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm hover:bg-white/10">我的工单</a>
       <a href="/tech/profile" class="flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm bg-white/10">我的绩效</a>
+      <a href="/tech/chat" class="flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm hover:bg-white/10">💬 通讯</a>
+      <a href="/tech/purchases" class="flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm hover:bg-white/10">📦 订货查询</a>
+      <a href="/tech/knowledge" class="flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm hover:bg-white/10">📚 维修知识库</a>
+      <a href="/tech/transfers" class="flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm hover:bg-white/10">🔄 门店调货</a>
       <a href="#" onclick="showBulletinHistory();return false" class="flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm hover:bg-white/10">历史公告</a>
       <div class="border-t border-slate-700 my-2"></div>
       <a href="/tech/logout" class="flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm text-red-300 hover:text-red-200">退出</a>

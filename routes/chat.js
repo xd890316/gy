@@ -14,7 +14,7 @@ const chatUpload = multer({ storage: chatStorage, limits: { fileSize: 10*1024*10
 
 module.exports = function(app, H) {
 
-const { requirePerm, readData, saveData, logAction, html } = H;
+const { requirePerm, requireTech, readData, saveData, logAction, html } = H;
 
 // ===== 管理端 =====
 

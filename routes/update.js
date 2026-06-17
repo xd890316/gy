@@ -67,10 +67,13 @@ function getLocalUpdateVer() {
       if (v && v.length >= 7) return v;
     }
   } catch(e) {}
-  // 降级：从 .git/refs/heads/main 读取
+  // 降级：从 .git/refs/heads/main 读取（并自动重建 .app_version）
   try {
     var mainRef = path.join(APP_DIR, '.git', 'refs', 'heads', 'main');
-    if (fs.existsSync(mainRef)) return fs.readFileSync(mainRef, 'utf-8').replace(/\s/g, '').slice(0,7);
+    if (fs.existsSync(mainRef)) {
+      var sha = fs.readFileSync(mainRef, 'utf-8').replace(/\s/g, '');
+      if (sha) { try { fs.writeFileSync(path.join(APP_DIR, '.app_version'), sha, 'utf-8'); } catch(e) {} return sha.slice(0,7); }
+    }
   } catch(e) {}
   try {
     var headFile = path.join(APP_DIR, '.git', 'HEAD');
@@ -78,9 +81,14 @@ function getLocalUpdateVer() {
     var head = fs.readFileSync(headFile, 'utf-8').replace(/\s/g, '');
     if (head.startsWith('ref:')) {
       var refPath = path.join(APP_DIR, '.git', head.slice(4));
-      if (fs.existsSync(refPath)) return fs.readFileSync(refPath, 'utf-8').replace(/\s/g, '').slice(0,7);
+      if (fs.existsSync(refPath)) {
+        var sha = fs.readFileSync(refPath, 'utf-8').replace(/\s/g, '');
+        if (sha) { try { fs.writeFileSync(path.join(APP_DIR, '.app_version'), sha, 'utf-8'); } catch(e) {} return sha.slice(0,7); }
+      }
     }
-    return head.slice(0,7);
+    var h = head.slice(0,7);
+    try { fs.writeFileSync(path.join(APP_DIR, '.app_version'), h, 'utf-8'); } catch(e) {}
+    return h;
   } catch(e) { return ''; }
 }
 
@@ -188,13 +196,13 @@ app.post('/api/do-update', requireAdmin, function(req, res) {
         // 尝试通过 start.bat 自动重启（批处理循环模式）
         var batPath = path.join(APP_DIR, 'start.bat');
         if (fs.existsSync(batPath)) {
-          try { require('child_process').spawn('cmd', ['/c','start','"维修管理系统-重启中"','/b',batPath], {detached:true,stdio:'ignore',windowsHide:true,cwd:APP_DIR}).unref(); } catch(e) {}
+          try { require('child_process').spawn('cmd', ['/c','start','"维修管理系统-重启中"','/b',batPath], {detached:true,stdio:'ignore',windowsHide:true,cwd:APP_DIR,env:{...process.env}}).unref(); } catch(e) {}
           // 等新进程启动后再退出
-          setTimeout(function(){ process.exit(0); }, 2000);
+          setTimeout(function(){ process.exit(0); }, 3000);
         } else {
-          // 无线启动脚本，直接重启
-          try { require('child_process').spawn('node', ['app.js'], {detached:true,stdio:'ignore',windowsHide:true,cwd:APP_DIR}).unref(); } catch(e) {}
-          setTimeout(function(){ process.exit(0); }, 2000);
+          // 无线启动脚本，直接重启（传递环境变量确保 GH_TOKEN 可用）
+          try { require('child_process').spawn('node', ['app.js'], {detached:true,stdio:'ignore',windowsHide:true,cwd:APP_DIR,env:{...process.env}}).unref(); } catch(e) {}
+          setTimeout(function(){ process.exit(0); }, 3000);
         }
       }, 1500);
     } catch(e) {

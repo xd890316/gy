@@ -7564,7 +7564,7 @@ process.on('unhandledRejection', (reason) => {
 try { require('./routes/sales')(app, { requirePerm, readData, saveData, logAction, html }); } catch(e) { console.error('[销售模块] 加载失败:', e.message); }
 
 // ========== 内部通讯模块 ==========
-try { require('./routes/chat')(app, { requirePerm, readData, saveData, logAction, html }); } catch(e) { console.error('[通讯模块] 加载失败:', e.message); }
+try { require('./routes/chat')(app, { requirePerm, requireTech, readData, saveData, logAction, html }); } catch(e) { console.error('[通讯模块] 加载失败:', e.message); }
 
 // ========== 远程更新模块 ==========
 try { require('./routes/update')(app, { requireAdmin, logAction }); } catch(e) { console.error('[更新模块] 加载失败:', e.message); }

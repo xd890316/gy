@@ -4243,7 +4243,7 @@ app.get('/settings', requireAdmin, (req, res) => {
     <script>
     function logUpd(m,t){var e=document.getElementById('updLog');var d=document.createElement('div');d.textContent='> '+m;if(t==='ok')d.style.color='#059669';else if(t==='err')d.style.color='#dc2626';e.appendChild(d)}
     function checkUpd(){var b=event.target;var o=b.innerHTML;b.disabled=true;b.textContent='检查中...';fetch('/api/check-update').then(function(r){return r.json()}).then(function(d){document.getElementById('versionHash').textContent=d.hash||'?';document.getElementById('versionDate').textContent=d.date||'-';if(d.ok&&d.hasUpdate){document.getElementById('updBtn').style.display='inline-flex';document.getElementById('updSt').innerHTML='<span class="text-emerald-600 font-medium">发现新版本（落后 '+d.behind+' 个提交）</span>'}else if(d.ok){document.getElementById('updBtn').style.display='none';document.getElementById('updSt').innerHTML='<span class="text-slate-400">已是最新版本</span>'}else{document.getElementById('updBtn').style.display='none';document.getElementById('updSt').innerHTML='<span class="text-amber-600">'+d.message+'</span>'}}).catch(function(){document.getElementById('updSt').innerHTML='<span class="text-red-600">网络错误</span>'}).finally(function(){b.disabled=false;b.innerHTML=o})}
-    function doUpd(){if(!confirm('确认要更新系统？')) return;var b=document.getElementById('updBtn');b.disabled=true;b.textContent='更新中...';document.getElementById('updSt').innerHTML='<span class="text-amber-600">正在更新...</span>';logUpd('正在拉取代码...');fetch('/api/do-update',{method:'POST'}).then(function(r){return r.json()}).then(function(d){if(d.ok){document.getElementById('updSt').innerHTML='<span class="text-emerald-600 font-medium">'+d.message+'</span>';logUpd(d.message,'ok');if(d.reload){setTimeout(function(){location.reload()},2000)}else{setTimeout(function(){checkUpd()},1000)}}else{document.getElementById('updSt').innerHTML='<span class="text-red-600">'+d.error+'</span>';logUpd(d.error,'err');b.disabled=false;b.textContent='重试'}}).catch(function(){document.getElementById('updSt').innerHTML='<span class="text-red-600">网络错误</span>';logUpd('网络请求失败','err');b.disabled=false;b.textContent='重试'})}
+    function doUpd(){if(!confirm('确认要更新系统？')) return;var b=document.getElementById('updBtn');b.disabled=true;b.textContent='更新中...';document.getElementById('updSt').innerHTML='<span class="text-amber-600">正在更新...</span>';logUpd('正在拉取代码...');fetch('/api/do-update',{method:'POST'}).then(function(r){return r.json()}).then(function(d){if(d.ok){document.getElementById('updSt').innerHTML='<span class="text-emerald-600 font-medium">'+d.message+'</span>';logUpd(d.message,'ok');if(d.reload){logUpd('等待服务器重启...');var t=0;var iv=setInterval(function(){t++;fetch('/api/check-update').then(function(r){if(r.ok||r.status===403){clearInterval(iv);location.reload()}}).catch(function(){logUpd('重启中 '+(t)+'s')})},1000)}else{setTimeout(function(){checkUpd()},1000)}}else{document.getElementById('updSt').innerHTML='<span class="text-red-600">'+d.error+'</span>';logUpd(d.error,'err');b.disabled=false;b.textContent='重试'}}).catch(function(){document.getElementById('updSt').innerHTML='<span class="text-red-600">网络错误</span>';logUpd('网络请求失败','err');b.disabled=false;b.textContent='重试'})}
     document.addEventListener('DOMContentLoaded',function(){fetch('/api/check-update').then(function(r){return r.json()}).then(function(d){if(d.ok){document.getElementById('versionHash').textContent=d.hash||'?';document.getElementById('versionDate').textContent=d.date||'-';if(d.hasUpdate){document.getElementById('updBtn').style.display='inline-flex';document.getElementById('updSt').innerHTML='<span class="text-emerald-600 font-medium">可更新</span>'}}}).catch(function(){})});
     function confirmInit() {
       if(!confirm('⚠️ 确认要初始化所有数据？\\n\\n此操作将清空所有工单、客户、配件、师傅数据！\\n保留管理员账号和系统设置，不可恢复！')) return;
@@ -7561,9 +7561,9 @@ process.on('unhandledRejection', (reason) => {
 });
 
 // ========== 热更新支持 ==========
-// 重载路由模块（仅移除模块注册的路由，保留 app.js 内联路由）
+// 重载路由模块（支持 routes/*.js 热更新，app.js 变更时自动降级重启）
 function hotReloadRoutes() {
-  // 被路由模块注册的路径前缀（只移除这些，不动 app.js 内联路由）
+  // 仅移除模块注册的路由路径
   var modulePaths = [
     '/api/check-update', '/api/do-update',
     '/chat', '/tech/chat', '/api/chat/',
@@ -7571,28 +7571,21 @@ function hotReloadRoutes() {
   ];
   if (app._router && app._router.stack) {
     app._router.stack = app._router.stack.filter(function(l){
-      if (!l.route) return true; // 保留中间件
-      var p = l.route.path;
-      // 检查是否属于模块路由
+      if (!l.route) return true;
       for (var i = 0; i < modulePaths.length; i++) {
-        if (p.indexOf(modulePaths[i]) === 0) return false; // 移除
+        if (l.route.path.indexOf(modulePaths[i]) === 0) return false;
       }
-      return true; // 保留
+      return true;
     });
   }
-  // 清除模块缓存
-  var modules = ['./routes/sales', './routes/chat', './routes/update'];
-  modules.forEach(function(m){
-    try { var p = require.resolve(m); delete require.cache[p]; } catch(e) {}
+  var mods = ['./routes/sales', './routes/chat', './routes/update'];
+  mods.forEach(function(m){
+    try { delete require.cache[require.resolve(m)]; } catch(e) {}
   });
-  // 重新加载
-  var salesH = { requirePerm: requirePerm, readData: readData, saveData: saveData, logAction: logAction, html: html };
-  var chatH = { requirePerm: requirePerm, requireTech: requireTech, readData: readData, saveData: saveData, logAction: logAction, html: html };
-  var updH = { requireAdmin: requireAdmin, logAction: logAction, hotReloadRoutes: hotReloadRoutes };
-  try { require('./routes/sales')(app, salesH); } catch(e) { console.error('[热更新] 销售模块重载失败:', e.message); }
-  try { require('./routes/chat')(app, chatH); } catch(e) { console.error('[热更新] 通讯模块重载失败:', e.message); }
-  try { require('./routes/update')(app, updH); } catch(e) { console.error('[热更新] 更新模块重载失败:', e.message); }
-  console.log('[热更新] 所有路由模块重载完成');
+  try { require('./routes/sales')(app, { requirePerm:requirePerm, readData:readData, saveData:saveData, logAction:logAction, html:html }); } catch(e) { console.error('[热更新] 销售模块:', e.message); }
+  try { require('./routes/chat')(app, { requirePerm:requirePerm, requireTech:requireTech, readData:readData, saveData:saveData, logAction:logAction, html:html }); } catch(e) { console.error('[热更新] 通讯模块:', e.message); }
+  try { require('./routes/update')(app, { requireAdmin:requireAdmin, logAction:logAction, hotReloadRoutes:hotReloadRoutes }); } catch(e) { console.error('[热更新] 更新模块:', e.message); }
+  console.log('[热更新] 完成');
 }
 
 // ========== 销售模块 ==========

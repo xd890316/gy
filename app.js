@@ -7590,32 +7590,27 @@ app.use((err, req, res, next) => {
 });
 
 ensureAssets().then(() => {
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log('维修管理系统已启动');
-    console.log('本地访问: http://localhost');
-    console.log('自动重启: 使用 start.bat 启动可获得自动重启能力');
-    console.log('局域网访问: http://' + localIP);
-    console.log('默认账号: admin（密码见配置文件）');
-    console.log('⚠️ 请立即修改默认密码！');
-  });
-  // HTTPS（自签名证书，首次访问需点击"高级→继续前往"）
-  try {
-    const sslOptions = {
-      key: fs.readFileSync(path.join(__dirname, 'server.key')),
-      cert: fs.readFileSync(path.join(__dirname, 'server.cert'))
-    };
-    https.createServer(sslOptions, app).listen(HTTPS_PORT, '0.0.0.0', () => {
-      console.log('安全访问: https://' + localIP + ':' + HTTPS_PORT);
+  // 端口被占用时自动尝试下一个
+  function tryListen(port, attempts) {
+    if (attempts <= 0) { console.log('[致命错误] 端口 ' + port + ' 被占用，已尝试 10 次放弃'); return; }
+    app.listen(port, '0.0.0.0').on('error', function(err) {
+      if (err.code === 'EADDRINUSE') { app.removeAllListeners('error'); tryListen(port + 1, attempts - 1); }
+      else { console.log('[致命错误] 未捕获异常:', err); process.exit(1); }
+    }).on('listening', function() {
+      console.log('维修管理系统已启动');
+      console.log('本地访问: http://localhost' + (port !== 80 ? ':' + port : ''));
+      console.log('自动重启: 使用 start.bat 启动可获得自动重启能力');
+      console.log('局域网访问: http://' + localIP + (port !== 80 ? ':' + port : ''));
+      console.log('默认账号: admin（密码见配置文件）');
+      console.log('⚠️ 请立即修改默认密码！');
+      // HTTPS
+      try {
+        var sslOpts = { key: fs.readFileSync(path.join(__dirname, 'server.key')), cert: fs.readFileSync(path.join(__dirname, 'server.cert')) };
+        https.createServer(sslOpts, app).listen(HTTPS_PORT, '0.0.0.0', function() { console.log('安全访问: https://' + localIP + ':' + HTTPS_PORT); });
+      } catch(e) { console.log('[提示] HTTPS 证书加载失败，仅 HTTP 可用'); }
     });
-  } catch (e) {
-    console.log('[提示] HTTPS 证书加载失败，仅 HTTP 可用');
   }
-}).catch(() => {
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log('维修管理系统已启动(离线模式)');
-    console.log('本地访问: http://localhost');
-    console.log('局域网访问: http://' + localIP);
-    console.log('默认账号: admin（密码见配置文件）');
-    console.log('⚠️ 请立即修改默认密码！');
-  });
+  tryListen(PORT, 10);
+}).catch(function() {
+  tryListen(PORT, 10);
 });

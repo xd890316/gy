@@ -57,19 +57,31 @@ function github(method, endpoint, body) {
   });
 }
 
-// 读取本地 Git 信息（直接读 .git 目录，不依赖 git 命令）
-function getLocalGitInfo() {
+// 读取本地版本标记
+function getLocalUpdateVer() {
+  try {
+    // 优先从 .app_version 读取（完整 SHA，与远程匹配）
+    var verFile = path.join(APP_DIR, '.app_version');
+    if (fs.existsSync(verFile)) {
+      var v = fs.readFileSync(verFile, 'utf-8').replace(/\s/g, '');
+      if (v && v.length >= 7) return v;
+    }
+  } catch(e) {}
+  // 降级：从 .git/refs/heads/main 读取
+  try {
+    var mainRef = path.join(APP_DIR, '.git', 'refs', 'heads', 'main');
+    if (fs.existsSync(mainRef)) return fs.readFileSync(mainRef, 'utf-8').replace(/\s/g, '').slice(0,7);
+  } catch(e) {}
   try {
     var headFile = path.join(APP_DIR, '.git', 'HEAD');
-    if (!fs.existsSync(headFile)) return null;
-    var head = fs.readFileSync(headFile, 'utf-8').trim();
-    // "ref: refs/heads/main" 或直接是一个 SHA
-    if (head.startsWith('ref: ')) {
-      var refPath = path.join(APP_DIR, '.git', head.slice(5));
-      if (fs.existsSync(refPath)) return { hash: fs.readFileSync(refPath, 'utf-8').trim().slice(0,7), ref: head.slice(5) };
+    if (!fs.existsSync(headFile)) return '';
+    var head = fs.readFileSync(headFile, 'utf-8').replace(/\s/g, '');
+    if (head.startsWith('ref:')) {
+      var refPath = path.join(APP_DIR, '.git', head.slice(4));
+      if (fs.existsSync(refPath)) return fs.readFileSync(refPath, 'utf-8').replace(/\s/g, '').slice(0,7);
     }
-    return { hash: head.slice(0,7), ref: 'HEAD' };
-  } catch(e) { return null; }
+    return head.slice(0,7);
+  } catch(e) { return ''; }
 }
 
 // 检查更新
@@ -91,10 +103,11 @@ app.get('/api/check-update', requireAdmin, function(req, res) {
         }
         res.json({ ok: true, version: 'V2.0.0', hash: localVer ? localVer.slice(0,7) : '?', date: latest.commit.author.date.slice(0,10), message: latest.commit.message.split('\n')[0], behind, hasUpdate: behind > 0 });
       } catch(e) {
-        res.json({ ok: true, version: 'V2.0.0', hash: localVer ? localVer.slice(0,7) : '?', date: '-', message: '无法获取远程信息', behind: 0, hasUpdate: false });
+        res.json({ ok: true, version: 'V2.0.0', hash: localVer ? localVer.slice(0,7) : '?', date: '-', message: '无法获取远程信息，可能是 GitHub API 限流。设置 GH_TOKEN 环境变量可提升限额。', behind: 0, hasUpdate: false });
       }
     } catch(e) {
-      res.json({ ok: true, version: 'V1.0.0', hash: '?', date: '-', message: '无法获取', behind: 0, hasUpdate: false });
+      // 最外层异常：完全无法获取本地信息
+      res.json({ ok: false, hash: '?', date: '-', message: '检查更新失败', behind: 0, hasUpdate: false });
     }
   })();
 });

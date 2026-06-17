@@ -192,16 +192,21 @@ app.post('/api/do-update', requireAdmin, function(req, res) {
 
       logAction(req.session.user.name, '远程更新', '从 ' + behind + ' 个提交后更新');
 
-      // 7. 热重载路由模块（无需重启服务器）
+      // 7. 判断是否需要重启（app.js 或核心配置变更则必须重启）
+      var needsRestart = files.some(function(f){
+        return f.path === 'app.js' || f.path === '.gitignore' || f.path === 'start.bat' || f.path.indexOf('data.shard') >= 0;
+      });
+
+      // 8. 热重载或重启
       var reloadOk = false;
-      if (typeof hotReloadRoutes === 'function') {
+      if (!needsRestart && typeof hotReloadRoutes === 'function') {
         try { hotReloadRoutes(); reloadOk = true; } catch(e) { console.error('[更新] 热重载失败:', e.message); }
       }
       if (reloadOk) {
-        res.json({ ok: true, message: '更新成功（' + behind + ' 个提交），无需重启', reload: false });
+        res.json({ ok: true, message: '更新成功（' + behind + ' 个提交），热重载生效，无需重启', reload: false });
       } else {
-        // 降级：重启方式
-        res.json({ ok: true, message: '更新成功（' + behind + ' 个提交），正在重启', reload: true });
+        var reason = needsRestart ? '涉及核心文件变更' : '热重载不可用';
+        res.json({ ok: true, message: '更新成功（' + behind + ' 个提交），' + reason + '，正在重启', reload: true });
         setTimeout(function(){
           var batPath = path.join(APP_DIR, 'start.bat');
           if (fs.existsSync(batPath)) {

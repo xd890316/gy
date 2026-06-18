@@ -38,11 +38,11 @@ const POSITION_MAP = {}; POSITIONS.forEach(p => POSITION_MAP[p.id] = p);
 
 // 权限定义：positionId → 权限列表
 const POSITION_PERMS = {
-  shop_manager: ['order:*','part:*','customer:*','finance:view','finance:export','purchase:*','transfer:*','knowledge:*','attendance:*','message:*','report:view','settings:view','user:view','sale:*'],
-  deputy_manager: ['order:*','part:*','customer:*','finance:view','purchase:*','transfer:*','knowledge:*','attendance:*','message:*','report:view','sale:*'],
-  senior_tech: ['order:view','order:edit','order:create','part:view','customer:view','knowledge:*','attendance:*','message:*'],
-  tech: ['order:view','order:edit','order:create','part:view','customer:view','knowledge:view','attendance:*','message:*'],
-  staff: ['order:view','order:create','part:view','customer:view','attendance:*','message:*'],
+  shop_manager: ['order:*','part:*','customer:*','finance:view','finance:export','purchase:*','transfer:*','knowledge:*','attendance:*','message:*','report:view','settings:view','user:view','sale:*','member:*','coupon:*','followup:*','dashboard:*','import:*','barcode:*'],
+  deputy_manager: ['order:*','part:*','customer:*','finance:view','purchase:*','transfer:*','knowledge:*','attendance:*','message:*','report:view','sale:*','member:view','coupon:view','followup:*','dashboard:*','barcode:*'],
+  senior_tech: ['order:view','order:edit','order:create','part:view','customer:view','knowledge:*','attendance:*','message:*','member:view','barcode:*'],
+  tech: ['order:view','order:edit','order:create','part:view','customer:view','knowledge:view','attendance:*','message:*','member:view'],
+  staff: ['order:view','order:create','part:view','customer:view','attendance:*','message:*','member:view'],
   intern: ['order:view','part:view','customer:view','attendance:*','message:*']
 };
 

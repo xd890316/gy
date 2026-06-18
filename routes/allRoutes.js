@@ -3296,7 +3296,15 @@ const ALL_PERM_ITEMS = [
   { id: 'user:view', name: '用户与师傅管理', group: '系统管理' },
   { id: 'sale:*', name: '销售管理', group: '业务管理' },
   { id: 'sale:view', name: '查看销售', group: '业务管理' },
-  { id: 'sale:create', name: '创建销售', group: '业务管理' }
+  { id: 'sale:create', name: '创建销售', group: '业务管理' },
+  { id: 'member:*', name: '会员全部权限', group: '会员管理' },
+  { id: 'member:view', name: '查看会员', group: '会员管理' },
+  { id: 'coupon:*', name: '优惠券管理', group: '营销推广' },
+  { id: 'followup:*', name: '回访管理', group: '客户服务' },
+  { id: 'dashboard:*', name: '数据大屏', group: '数据分析' },
+  { id: 'import:*', name: '批量导入', group: '系统管理' },
+  { id: 'coupon:view', name: '查看优惠券', group: '营销推广' },
+  { id: 'barcode:*', name: '条码打印', group: '配件管理' }
 ];
 
 // ========== 职位权限管理页面 ==========
@@ -3314,7 +3322,11 @@ app.get('/positions', requireAdmin, (req, res) => {
     '知识管理': { bg: 'bg-teal-50', dot: '#14b8a6' },
     '人事管理': { bg: 'bg-green-50', dot: '#22c55e' },
     '数据分析': { bg: 'bg-green-50', dot: '#16a34a' },
-    '系统管理': { bg: 'bg-slate-50', dot: '#64748b' }
+    '系统管理': { bg: 'bg-slate-50', dot: '#64748b' },
+    '会员管理': { bg: 'bg-yellow-50', dot: '#eab308' },
+    '营销推广': { bg: 'bg-rose-50', dot: '#f43f5e' },
+    '客户服务': { bg: 'bg-sky-50', dot: '#0ea5e9' },
+    '业务管理': { bg: 'bg-violet-50', dot: '#8b5cf6' }
   };
 
   // 分组展示权限
@@ -6858,7 +6870,7 @@ app.post('/api/trash/purge-all', requireAdmin, (req, res) => {
 });
 
 // ========== 会员管理 ==========
-app.get('/members', requireAuth, (req, res) => {
+app.get('/members', requirePerm('member:*'), (req, res) => {
   const data = readData();
   const custs = data.customers || [];
   const lv = data.settings.memberLevels || { bronze: 0, silver: 500, gold: 2000, diamond: 5000 };
@@ -6874,7 +6886,7 @@ app.get('/members', requireAuth, (req, res) => {
   var ts=custs.reduce((s,x)=>s+(x.totalSpent||0),0);
   res.send(html('会员中心','<div class="max-w-7xl mx-auto"><div class="grid grid-cols-4 gap-4 mb-6"><div class="bg-white rounded-xl border p-4"><p class="text-xs text-slate-500">总会员</p><p class="text-2xl font-bold mt-1">'+tt+'</p></div><div class="bg-white rounded-xl border p-4"><p class="text-xs text-slate-500">总积分</p><p class="text-2xl font-bold mt-1 text-amber-600">'+tp+'</p></div><div class="bg-white rounded-xl border p-4"><p class="text-xs text-slate-500">消费总额</p><p class="text-2xl font-bold mt-1 text-green-600">¥'+ts.toFixed(0)+'</p></div><div class="bg-white rounded-xl border p-4"><p class="text-xs text-slate-500">平均消费</p><p class="text-2xl font-bold mt-1 text-blue-600">¥'+(tt?(ts/tt).toFixed(0):'0')+'</p></div></div><div class="bg-white rounded-xl border overflow-hidden"><table class="w-full"><thead><tr class="bg-slate-50 text-xs text-slate-500 uppercase tracking-wider"><th class="px-4 py-3 text-left">客户</th><th class="px-4 py-3 text-left">等级</th><th class="px-4 py-3 text-left">积分</th><th class="px-4 py-3 text-left">累计消费</th><th class="px-4 py-3 text-left">升级进度</th><th class="px-4 py-3 text-left">工单</th><th class="px-4 py-3 text-left">操作</th></tr></thead><tbody>'+(rows||'<tr><td colspan="7" class="text-center py-10 text-slate-400">暂无客户数据</td></tr>')+'</tbody></table></div></div><script>function showMem(i){fetch("/api/member/"+i).then(function(r){return r.json()}).then(function(d){if(d.error)return alert(d.error);var h="<div class=\\"p-4\\">";h+="<div class=\\"grid grid-cols-2 gap-3 text-sm\\">";h+="<div><span class=\\"text-slate-500\\">客户: </span>"+d.name+"</div>";h+="<div><span class=\\"text-slate-500\\">电话: </span>"+d.phone+"</div>";h+="<div><span class=\\"text-slate-500\\">等级: </span><span class=\\"font-semibold\\">"+d.level+"</span></div>";h+="<div><span class=\\"text-slate-500\\">积分: </span><span class=\\"font-mono text-amber-600\\">"+d.points+"</span></div>";h+="<div><span class=\\"text-slate-500\\">累计消费: </span><span class=\\"font-mono\\">\\u00a5"+(d.totalSpent||0).toFixed(2)+"</span></div>";h+="</div>";if((d.pointsHistory||[]).length>0){h+="<div class=\\"mt-3 pt-3 border-t\\"><div class=\\"text-xs font-medium text-slate-500 mb-2\\">积分记录</div>";d.pointsHistory.forEach(function(x){var cn=x.points>0?"text-green-600":"text-red-600";h+="<div class=\\"flex justify-between text-xs py-1 border-b\\"><span>"+x.action+"</span><span class=\\""+cn+" font-mono\\">"+(x.points>0?"+":"")+x.points+"</span><span class=\\"text-slate-400\\">"+new Date(x.time).toLocaleString("zh-CN")+"</span></div>"});h+="</div>"}h+="</div>";var div=document.createElement("div");div.innerHTML="<div class=\\"fixed inset-0 bg-black/30 flex items-center justify-center z-50\\" onclick=\\"if(event.target===this)this.parentElement.remove()\\"><div class=\\"bg-white rounded-xl max-w-lg w-full mx-4 max-h-[80vh] overflow-y-auto shadow-xl\\">"+h+"<div class=\\"p-4 border-t text-center\\"><button onclick=\\"this.parentElement.parentElement.parentElement.remove()\\" class=\\"px-4 py-2 bg-slate-100 rounded-lg text-sm hover:bg-slate-200\\">关闭</button></div></div></div>";document.body.appendChild(div)})}function delMember(id,name){if(!confirm("确认删除会员 "+name+"？"))return;fetch("/api/member/delete",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:id})}).then(function(r){return r.json()}).then(function(d){alert(d.message);location.reload()})}</script>', req.session.user));
 });
-app.get('/api/member/:id', requireAuth, (req, res) => {
+app.get('/api/member/:id', requirePerm('member:view'), (req, res) => {
   const data = readData();
   const c = (data.customers||[]).find(x => x.id === req.params.id);
   if (!c) return res.json({error:'客户不存在'});
@@ -6891,7 +6903,7 @@ app.get('/api/member/:id', requireAuth, (req, res) => {
 
 
 // ========== 数据批量导入 ==========
-app.get('/import', requireAdmin, (req, res) => {
+app.get('/import', requirePerm('import:*'), (req, res) => {
   res.send(html('数据导入', '<div class="max-w-3xl mx-auto"><div class="bg-white rounded-xl border p-6 mb-6"><h2 class="font-semibold mb-4">批量导入客户</h2><form method="POST" action="/api/import/customers" enctype="multipart/form-data" class="space-y-4"><div><label class="block text-sm mb-1">选择 CSV 文件</label><input type="file" name="file" accept=".csv" required class="w-full border rounded-lg px-3 py-2 text-sm"></div><div class="text-xs text-slate-400">CSV格式: 姓名,电话,地址(可选),备注(可选)</div><button type="submit" class="px-5 py-2 bg-blue-600 text-white rounded-lg text-sm">导入</button></form></div><div class="bg-white rounded-xl border p-6"><h2 class="font-semibold mb-4">批量导入配件</h2><form method="POST" action="/api/import/parts" enctype="multipart/form-data" class="space-y-4"><div><label class="block text-sm mb-1">选择 CSV 文件</label><input type="file" name="file" accept=".csv" required class="w-full border rounded-lg px-3 py-2 text-sm"></div><div class="text-xs text-slate-400">CSV格式: 名称,品牌,规格,单价,库存,分类(可选)</div><button type="submit" class="px-5 py-2 bg-blue-600 text-white rounded-lg text-sm">导入</button></form></div></div>', req.session.user));
 });
 
@@ -6918,7 +6930,7 @@ app.get('/api/parts/barcode-print', requirePerm('part:*'), function(req, res) {
 });
 
 // 批量导入API
-app.post('/api/import/customers', requireAdmin, upload.single('file'), function(req, res) {
+app.post('/api/import/customers', requirePerm('import:*'), upload.single('file'), function(req, res) {
   if (!req.file) return res.send('<script>alert("请选择文件");history.back()</script>');
   var data = readData();
   var content = fs.readFileSync(req.file.path, 'utf-8');
@@ -6937,7 +6949,7 @@ app.post('/api/import/customers', requireAdmin, upload.single('file'), function(
   res.send('<script>alert("导入完成: 新增 '+added+' 条, 跳过 '+skipped+' 条");location.href="/customers"</script>');
 });
 
-app.post('/api/import/parts', requireAdmin, upload.single('file'), function(req, res) {
+app.post('/api/import/parts', requirePerm('import:*'), upload.single('file'), function(req, res) {
   if (!req.file) return res.send('<script>alert("请选择文件");history.back()</script>');
   var data = readData();
   var content = fs.readFileSync(req.file.path, 'utf-8');
@@ -7021,7 +7033,7 @@ app.get('/api/parts/alternatives/:id', requireAuth, (req, res) => {
 });
 
 // ===== 3. 优惠券系统 =====
-app.get('/coupons', requireAdmin, (req, res) => {
+app.get('/coupons', requirePerm('coupon:*'), (req, res) => {
   const data = readData();
   var coupons = data.coupons || [];
   var rows = coupons.sort(function(a,b){return new Date(b.createdAt) - new Date(a.createdAt)}).map(function(c){
@@ -7030,7 +7042,7 @@ app.get('/coupons', requireAdmin, (req, res) => {
   res.send(html('优惠券管理','<div class="max-w-6xl mx-auto"><div class="bg-white rounded-xl border p-4 mb-4"><form method="POST" action="/api/coupon/create" class="grid grid-cols-6 gap-3 items-end"><div><label class="block text-xs text-slate-500 mb-1">优惠码</label><input type="text" name="code" required class="border rounded px-2 py-1.5 text-sm w-full" placeholder="VIP50"></div><div><label class="block text-xs text-slate-500 mb-1">类型</label><select name="type" class="border rounded px-2 py-1.5 text-sm w-full"><option value="fixed">固定金额</option><option value="percent">百分比</option></select></div><div><label class="block text-xs text-slate-500 mb-1">面值</label><input type="number" name="value" step="0.01" required class="border rounded px-2 py-1.5 text-sm w-full" placeholder="50"></div><div><label class="block text-xs text-slate-500 mb-1">最低消费</label><input type="number" name="minAmount" step="0.01" class="border rounded px-2 py-1.5 text-sm w-full" placeholder="0"></div><div><label class="block text-xs text-slate-500 mb-1">有效期至</label><input type="date" name="expiresAt" required class="border rounded px-2 py-1.5 text-sm w-full"></div><button type="submit" class="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm">创建</button></form></div><div class="bg-white rounded-xl border overflow-hidden"><table class="w-full"><thead><tr class="bg-slate-50 text-xs text-slate-500"><th class="px-3 py-2 text-left">优惠码</th><th class="px-3 py-2 text-left">优惠</th><th class="px-3 py-2 text-left">最低消费</th><th class="px-3 py-2 text-left">使用次数</th><th class="px-3 py-2 text-left">状态</th><th class="px-3 py-2 text-left">有效期</th><th class="px-3 py-2 text-left">操作</th></tr></thead><tbody>'+(rows||'<tr><td colspan="7" class="text-center py-8 text-slate-400">暂无优惠券</td></tr>')+'</tbody></table></div></div><script>function delCoupon(i){if(!confirm("确认删除？"))return;fetch("/api/coupon/delete",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:i})}).then(function(r){return r.json()}).then(function(d){alert(d.message);location.reload()})}</script>', req.session.user));
 });
 
-app.post('/api/coupon/create', requireAdmin, (req, res) => {
+app.post('/api/coupon/create', requirePerm('coupon:*'), (req, res) => {
   var data = readData();
   if (!data.coupons) data.coupons = [];
   data.coupons.push({ id: Date.now().toString(), code: req.body.code, type: req.body.type, value: parseFloat(req.body.value)||0, minAmount: parseFloat(req.body.minAmount)||0, maxUses: parseInt(req.body.maxUses)||99999, useCount: 0, expiresAt: req.body.expiresAt, createdAt: new Date().toISOString() });
@@ -7038,7 +7050,7 @@ app.post('/api/coupon/create', requireAdmin, (req, res) => {
   res.redirect('/coupons');
 });
 
-app.post('/api/coupon/delete', requireAdmin, (req, res) => {
+app.post('/api/coupon/delete', requirePerm('coupon:*'), (req, res) => {
   var data = readData();
   data.coupons = (data.coupons||[]).filter(function(c){return c.id !== req.body.id});
   saveData(data);
@@ -7058,7 +7070,7 @@ app.post('/api/coupon/validate', requireAuth, (req, res) => {
 });
 
 // ===== 4. 回访管理 =====
-app.get('/followups', requireAuth, (req, res) => {
+app.get('/followups', requirePerm('followup:*'), (req, res) => {
   const data = readData();
   var now = new Date();
   var sevenDaysAgo = new Date(now.getTime() - 7*86400000);
@@ -7075,7 +7087,7 @@ app.get('/followups', requireAuth, (req, res) => {
   res.send(html('回访管理','<div class="max-w-6xl mx-auto"><div class="flex items-center justify-between mb-4"><div><h1 class="text-xl font-bold">回访管理</h1><p class="text-sm text-slate-500">近7天完成工单 · 回访跟踪 · 可快速创建新工单</p></div></div><div class="bg-white rounded-xl border overflow-hidden"><table class="w-full"><thead><tr class="bg-slate-50 text-xs text-slate-500"><th class="px-3 py-2 text-left">工单</th><th class="px-3 py-2 text-left">客户</th><th class="px-3 py-2 text-left">完成</th><th class="px-3 py-2 text-left">状态</th><th class="px-3 py-2 text-left">操作</th></tr></thead><tbody>'+(rows||'<tr><td colspan="5" class="text-center py-8 text-slate-400">暂无需要回访的工单</td></tr>')+'</tbody></table></div></div><script>function doFollowup(id, name){var note=prompt("回访备注 - "+name);if(note===null)return;if(!note.trim()){alert("请输入回访备注");return}fetch("/api/followup/create",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({orderId:id,note:note})}).then(function(r){return r.json()}).then(function(d){alert(d.message);location.reload()})}</script>', req.session.user));
 });
 
-app.post('/api/followup/create', requireAuth, (req, res) => {
+app.post('/api/followup/create', requirePerm('followup:*'), (req, res) => {
   var data = readData();
   if (!data.followups) data.followups = [];
   data.followups.push({ id: Date.now().toString(), orderId: req.body.orderId, note: req.body.note, createdBy: req.session.user.name, createdAt: new Date().toISOString() });
@@ -7084,7 +7096,7 @@ app.post('/api/followup/create', requireAuth, (req, res) => {
 });
 
 // ===== 5. 数据大屏（白色底 + 排队系统） =====
-app.get('/dashboard/display', requireAuth, (req, res) => {
+app.get('/dashboard/display', requirePerm('dashboard:*'), (req, res) => {
   const data = readData();
   const orders = data.orders.filter(function(o){return (o.orderType||"repair")!=="delivery"});
   const now = new Date();
@@ -7109,7 +7121,7 @@ app.get('/dashboard/display', requireAuth, (req, res) => {
 
 
 // 删除会员
-app.post('/api/member/delete', requireAuth, (req, res) => {
+app.post('/api/member/delete', requirePerm('member:*'), (req, res) => {
   const data = readData();
   data.customers = (data.customers||[]).filter(function(c) { return c.id !== req.body.id; });
   saveData(data);

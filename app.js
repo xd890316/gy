@@ -363,6 +363,62 @@ function saveShard(name) {
 }
 
 // 批量写入 SQLite 表（全量替换）
+// JSON字段 → SQLite字段 映射
+const JSON_TO_SQL_FIELDS = {
+  'createdAt': 'created_at',
+  'updatedAt': 'updated_at',
+  'completedAt': 'completed_at',
+  'orderNo': 'order_no',
+  'customerName': 'customer_name',
+  'customerPhone': 'customer_phone',
+  'deviceType': 'device_type',
+  'deviceModel': 'device_model',
+  'devicePassword': 'device_password',
+  'faultDescription': 'fault_description',
+  'repairType': 'repair_type',
+  'partsCost': 'parts_cost',
+  'laborFee': 'labor_fee',
+  'totalFee': 'total_fee',
+  'useCustomPrice': 'use_custom_price',
+  'customTotalPrice': 'custom_total_price',
+  'paymentMethod': 'payment_method',
+  'paymentStatus': 'payment_status',
+  'ratingNote': 'rating_note',
+  'warrantyEndDate': 'warranty_end_date',
+  'shareToken': 'share_token',
+  'orderType': 'order_type',
+  'storeId': 'store_id',
+  'store_id': 'store_id',
+  'orderId': 'order_id',
+  'quotationNo': 'quotation_no',
+  'totalAmount': 'total_amount',
+  'purchaseNo': 'purchase_no',
+  'supplierName': 'supplier_name',
+  'paymentAmount': 'payment_amount',
+  'transferNo': 'transfer_no',
+  'fromStore': 'from_store',
+  'toStore': 'to_store',
+  'receiptCode': 'receipt_code',
+  'receivedBy': 'received_by',
+  'createdBy': 'created_by',
+  'viewCount': 'view_count',
+  'validUntil': 'valid_until',
+  'codeHash': 'code_hash',
+  'minAmount': 'min_amount',
+  'maxUses': 'max_uses',
+  'useCount': 'use_count',
+  'useLog': 'use_log',
+  'expiresAt': 'expires_at',
+  'totalSpent': 'total_spent',
+  'orderCount': 'order_count',
+  'unitPrice': 'unit_price',
+  'serialNumbers': 'serial_numbers',
+  'storeName': 'store_name',
+  'convKey': 'conv_key',
+  'userName': 'user_name',
+  'wechatBindings': 'wechat_bindings',
+};
+
 function saveArrayToSQLite(db, table, items) {
   if (!Array.isArray(items)) return;
   // 获取表字段
@@ -372,6 +428,23 @@ function saveArrayToSQLite(db, table, items) {
   } catch(e) { return; }
   if (cols.length === 0) return;
 
+  // 构建反向映射：SQLite字段 → 可能的JSON字段名
+  function getJSONValue(item, sqlCol) {
+    // 1. 直接匹配
+    if (item[sqlCol] !== undefined) return item[sqlCol];
+    // 2. 通过映射表查找
+    for (var jsonKey in JSON_TO_SQL_FIELDS) {
+      if (JSON_TO_SQL_FIELDS[jsonKey] === sqlCol && item[jsonKey] !== undefined) {
+        return item[jsonKey];
+      }
+    }
+    // 3. 尝试驼峰转换
+    var parts = sqlCol.split('_');
+    var camelKey = parts[0] + parts.slice(1).map(function(p){return p[0].toUpperCase()+p.slice(1)}).join('');
+    if (item[camelKey] !== undefined) return item[camelKey];
+    return undefined;
+  }
+
   // 清空旧数据 + 批量插入
   const tx = db.transaction(() => {
     db.prepare(`DELETE FROM ${table}`).run();
@@ -379,7 +452,7 @@ function saveArrayToSQLite(db, table, items) {
     const insert = db.prepare(`INSERT OR IGNORE INTO ${table} (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`);
     items.forEach(item => {
       const vals = cols.map(col => {
-        const v = item[col];
+        const v = getJSONValue(item, col);
         return (Array.isArray(v) || (typeof v === 'object' && v !== null)) ? JSON.stringify(v) : v;
       });
       try { insert.run(...vals); } catch(e) {}
@@ -387,6 +460,55 @@ function saveArrayToSQLite(db, table, items) {
   });
   tx();
 }
+
+// 启动时自动同步：JSON → SQLite（若 SQLite 数据不完整）
+function autoSyncSQLite() {
+  const db = getDb();
+  if (!db) return;
+  try {
+    // 检查 SQLite 是否有数据
+    var tables = ['users','technicians','stores','orders','customers','parts','suppliers','coupons','deliveries','quotations','purchases','transfers','knowledge','messages','activity_log','followups'];
+    var needsSync = false;
+    tables.forEach(function(t) {
+      try {
+        var c = db.prepare('SELECT COUNT(*) as c FROM '+t).get();
+        if (c.c === 0) {
+          // 检查 JSON 是否有数据
+          var shardName = ({'activity_log':'activityLog','users':'core','technicians':'core','stores':'core'})[t] || t;
+          var data = shardCache[shardName];
+          if (!data && shardName === 'core') data = shardCache.core;
+          if (data && Array.isArray(data) && data.length > 0) needsSync = true;
+          if (data && shardName === 'core') {
+            if (t === 'users' && data.users && data.users.length > 0) needsSync = true;
+            if (t === 'technicians' && data.technicians && data.technicians.length > 0) needsSync = true;
+          }
+        }
+      } catch(e) {}
+    });
+    if (needsSync) {
+      console.log('[数据库] 检测到 JSON 数据未同步到 SQLite，正在同步...');
+      var count = 0;
+      tables.forEach(function(t) {
+        var shardName = ({'activity_log':'activityLog','users':'core','technicians':'core','stores':'core'})[t] || t;
+        var data = shardCache[shardName];
+        if (!data && shardName === 'core') data = shardCache.core;
+        if (data && shardName === 'core' && ['users','technicians','stores'].includes(t) && data[t]) {
+          saveArrayToSQLite(db, t, data[t]);
+          count += data[t].length;
+        } else if (data && Array.isArray(data) && data.length > 0 && SHARD_TO_TABLE[shardName]) {
+          saveArrayToSQLite(db, SHARD_TO_TABLE[shardName], data);
+          count += data.length;
+        }
+      });
+      console.log('[数据库] 同步完成！共 ' + count + ' 条数据');
+    }
+  } catch(e) {
+    console.error('[数据库] 自动同步失败:', e.message);
+  }
+}
+
+// 延迟执行自动同步（等启动完成后再执行）
+setTimeout(autoSyncSQLite, 2000);
 
 function migrateToShards() {
   if (!fs.existsSync(DATA_FILE)) return;

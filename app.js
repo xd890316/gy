@@ -679,14 +679,17 @@ function doAutoBackup() {
   try {
     const now = new Date();
     const ts = now.getFullYear() + '-' + String(now.getMonth()+1).padStart(2,'0') + '-' + String(now.getDate()).padStart(2,'0') + '_' + String(now.getHours()).padStart(2,'0') + '-' + String(now.getMinutes()).padStart(2,'0');
-    // 备份所有分片文件
-    const shardFiles = fs.readdirSync(DATA_DIR).filter(f => f.startsWith(SHARD_PREFIX) && f.endsWith('.json'));
-    if (shardFiles.length === 0 && !fs.existsSync(DATA_FILE)) return;
     const bakDir = path.join(BACKUP_DIR, 'snap_' + ts);
     fs.mkdirSync(bakDir, { recursive: true });
+    // 备份所有分片文件
+    const shardFiles = fs.readdirSync(DATA_DIR).filter(f => f.startsWith(SHARD_PREFIX) && f.endsWith('.json'));
     shardFiles.forEach(f => fs.copyFileSync(path.join(DATA_DIR, f), path.join(bakDir, f)));
+    // 备份 SQLite 数据库
+    const dbFile = path.join(DATA_DIR, 'data', 'system.db');
+    if (fs.existsSync(dbFile)) fs.copyFileSync(dbFile, path.join(bakDir, 'system.db'));
     // 也备份旧 data.json（如果存在）
     if (fs.existsSync(DATA_FILE)) fs.copyFileSync(DATA_FILE, path.join(bakDir, 'data.json'));
+    var backedCount = shardFiles.length + (fs.existsSync(dbFile)?1:0) + (fs.existsSync(DATA_FILE)?1:0);
     // 保留最近30份快照，删除更旧的
     const snaps = fs.readdirSync(BACKUP_DIR).filter(f => f.startsWith('snap_')).sort();
     while (snaps.length > 30) {
@@ -695,7 +698,7 @@ function doAutoBackup() {
       fs.readdirSync(oldDir).forEach(f => fs.unlinkSync(path.join(oldDir, f)));
       fs.rmdirSync(oldDir);
     }
-    console.log('[备份] 已备份 ' + shardFiles.length + ' 个分片 -> ' + bakDir);
+    console.log('[备份] 已备份 ' + backedCount + ' 个文件 -> ' + bakDir);
   } catch(e) { console.error('[备份失败]', e.message); }
 }
 

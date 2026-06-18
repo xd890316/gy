@@ -7317,11 +7317,23 @@ setInterval(() => {
     const backupDir = path.join(__dirname, 'backup');
     if (!fs.existsSync(backupDir)) fs.mkdirSync(backupDir, { recursive: true });
     const date = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-    const backupFile = path.join(backupDir, 'data_backup_' + date + '.json');
-    if (!fs.existsSync(backupFile)) {
-      const content = fs.readFileSync(DATA_FILE, 'utf-8');
-      fs.writeFileSync(backupFile, content, 'utf-8');
-      console.log('[备份] 已创建: backup/data_backup_' + date + '.json');
+    // 备份 SQLite 数据库文件
+    try {
+      const dbFile = path.join(__dirname, 'data', 'system.db');
+      const dbBak = path.join(backupDir, 'system_db_' + date + '.db');
+      if (fs.existsSync(dbFile) && !fs.existsSync(dbBak)) {
+        fs.copyFileSync(dbFile, dbBak);
+        console.log('[备份] SQLite: ' + dbBak);
+      }
+    } catch(ee) {}
+    // 备份 JSON 全量数据
+    const jsonFile = path.join(backupDir, 'data_backup_' + date + '.json');
+    if (!fs.existsSync(jsonFile)) {
+      try {
+        const data = readData();
+        fs.writeFileSync(jsonFile, JSON.stringify(data, null, 2), 'utf-8');
+        console.log('[备份] JSON: ' + jsonFile);
+      } catch(ee) {}
     }
   } catch(e) { console.error('[备份] 失败:', e.message); }
 }, 86400000); // 每24小时检查一次

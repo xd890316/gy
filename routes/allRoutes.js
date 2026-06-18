@@ -2750,6 +2750,7 @@ app.post('/technician/add', requirePerm('user:view'), (req, res) => {
 app.get('/technician/:id/delete', requirePerm('user:view'), (req, res) => {
   const data = readData();
   const delTech = data.technicians.find(t => t.id === req.params.id);
+  if (delTech) moveToTrash("technician", delTech, req.session.user);
     if (delTech) moveToTrash("technician", delTech, req.session.user);
   if (!delTech) return res.redirect('/technicians');
   data.technicians = data.technicians.filter(t => t.id !== req.params.id);
@@ -2893,6 +2894,7 @@ app.post('/part/edit', requirePerm('part:*'), (req, res) => {
 app.get('/part/:id/delete', requirePerm('part:*'), (req, res) => {
   const data = readData();
   const p = data.parts.find(x => x.id === req.params.id);
+  if (p) moveToTrash("part", p, req.session.user);
   if (!p) { res.redirect('/parts'); return; }
   // 检查是否有工单正在使用此配件
   const inUse = data.orders.some(o => (o.partsList||[]).some(pl => pl.id === p.id));
@@ -3033,19 +3035,21 @@ app.post('/customer/add', requirePerm('customer:*'), (req, res) => {
   saveData(data);
   logAction(req.session.user.name, '添加客户', req.body.name+' '+req.body.phone);
   res.redirect('/customers?msg='+encodeURIComponent('客户 '+name+' 添加成功'));
-});
-
-// ========== 删除客户（管理员） ==========
+});// ========== 删除客户（管理员） ==========
 app.post('/customer/:id/delete', requirePerm('customer:*'), (req, res) => {
   const data = readData();
-  const idx = data.customers.findIndex(c => c.id === req.params.id);
-  if (idx === -1) return res.redirect('/customers?msg='+encodeURIComponent('客户不存在'));
-  const name = data.customers[idx].name;
-  data.customers.splice(idx, 1);
+  const c = data.customers.find(x => x.id === req.params.id);
+  if (!c) return res.redirect('/customers?msg='+encodeURIComponent('客户不存在'));
+  moveToTrash('customer', c, req.session.user);
+  data.customers = data.customers.filter(x => x.id !== req.params.id);
   saveData(data);
-  logAction(req.session.user.name, '删除客户', name);
-  res.redirect('/customers?msg='+encodeURIComponent('客户 '+name+' 已删除'));
+  logAction(req.session.user.name, '删除客户(回收站)', c.name);
+  res.redirect('/customers');
 });
+
+// ========== 编辑客户 ==========
+
+// ========== 编辑客户 ==========
 
 // ========== 编辑客户 ==========
 app.post('/customer/:id/edit', requirePerm('customer:*'), (req, res) => {
@@ -3176,6 +3180,7 @@ app.post('/user/change-password', requireAuth, (req, res) => {
 app.get('/user/:id/delete', requireAdmin, (req, res) => {
   const data = readData();
   const delUser = data.users.find(u => u.id === req.params.id);
+  if (delUser) moveToTrash("user", delUser, req.session.user);
     if (delUser) moveToTrash("user", delUser, req.session.user);
   if (!delUser) return res.redirect('/users');
   data.users = data.users.filter(u => u.id !== req.params.id);

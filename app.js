@@ -192,7 +192,7 @@ function decryptMsg(encrypted, convKey) {
   } catch(e) { return '[解密失败]'; }
 }
 
-// ===== 分片存储引擎 =====
+// ===== SQLite 存储引擎（兼容旧版 JSON 分片） =====
 const DATA_DIR = __dirname;
 const shardCache = {};
 const SHARD_PREFIX = 'data.shard.';
@@ -203,7 +203,103 @@ var _dataCache = null;
 var _dataCacheTime = 0;
 var _dataCacheTTL = 2000; // 2秒
 
+// SQLite 数据库连接
+let _db = null;
+function getDb() {
+  if (_db) return _db;
+  try {
+    const Database = require('better-sqlite3');
+    _db = new Database(path.join(DATA_DIR, 'data', 'system.db'));
+    _db.pragma('journal_mode = WAL');
+    _db.pragma('busy_timeout = 5000');
+    return _db;
+  } catch(e) {
+    return null;
+  }
+}
+
+// 分片 → SQLite 表名映射
+const SHARD_TO_TABLE = {
+  'orders': 'orders', 'customers': 'customers', 'parts': 'parts',
+  'suppliers': 'suppliers', 'technicians': 'technicians', 'users': 'users',
+  'deliveries': 'deliveries', 'quotations': 'quotations', 'purchases': 'purchases',
+  'transfers': 'transfers', 'knowledge': 'knowledge', 'messages': 'messages',
+  'bulletins': 'bulletins', 'attendance': 'attendance',
+  'activityLog': 'activity_log', 'coupons': 'coupons', 'followups': 'followups',
+};
+
+// 从 SQLite 加载数据，JSON 作 fallback
+function loadFromSQLite(table) {
+  const db = getDb();
+  if (!db) return null;
+  try {
+    const rows = db.prepare(`SELECT * FROM ${table}`).all();
+    // 解析 JSON 字段
+    return rows.map(r => {
+      const obj = {};
+      for (const [k, v] of Object.entries(r)) {
+        // 尝试解析 JSON 字符串字段
+        if (typeof v === 'string' && (v.startsWith('[') || v.startsWith('{')) && v !== '[]') {
+          try { obj[k] = JSON.parse(v); } catch(e) { obj[k] = v; }
+        } else {
+          obj[k] = v;
+        }
+      }
+      return obj;
+    });
+  } catch(e) {
+    console.error('[SQLite] 加载 ' + table + ' 失败:', e.message);
+    return null;
+  }
+}
+
+// 加载设置（键值对）
+function loadSettingsFromSQLite() {
+  const db = getDb();
+  if (!db) return null;
+  try {
+    const rows = db.prepare('SELECT key, value FROM settings').all();
+    const s = {};
+    rows.forEach(r => {
+      try { s[r.key] = JSON.parse(r.value); } catch(e) { s[r.key] = r.value; }
+    });
+    return s;
+  } catch(e) {
+    return null;
+  }
+}
+
 function loadShard(name) {
+  // 1. 优先从 SQLite 加载
+  if (name === 'core') {
+    // core 特殊处理：从 SQLite 的多张表读取
+    const db = getDb();
+    if (db) {
+      const result = { users: [], settings: {}, technicians: [], stores: [], wechatBindings: [] };
+      // 加载设置
+      const sets = loadSettingsFromSQLite();
+      if (sets) result.settings = sets;
+      // 加载用户、师傅、门店
+      ['users', 'technicians', 'stores'].forEach(t => {
+        const data = loadFromSQLite(t);
+        if (data) result[t] = data;
+      });
+      // 只在 SQLite 有完整数据时使用（至少有用户数据）
+      if (result.users.length > 0) {
+        shardCache.core = result;
+        return result;
+      }
+      // SQLite 数据不完整，回退 JSON
+    }
+  } else if (SHARD_TO_TABLE[name]) {
+    const data = loadFromSQLite(SHARD_TO_TABLE[name]);
+    if (data !== null && data.length > 0) {
+      shardCache[name] = data;
+      return data;
+    }
+  }
+
+  // 2. SQLite 不可用或无数据，回退 JSON 分片
   if (shardCache[name] !== undefined) return shardCache[name];
   const fp = shardPath(name);
   if (!fs.existsSync(fp)) {
@@ -217,20 +313,79 @@ function loadShard(name) {
     return shardCache[name];
   } catch(e) {
     console.error('[分片] 加载失败 ' + name, e.message);
-    shardCache[name] = (name === 'settings' || name === 'core') ? {} : [];
+    shardCache[name] = (name === 'core') ? {} : [];
     return shardCache[name];
   }
 }
 
+// 保存到 SQLite + 同时保留 JSON 分片（双写安全）
 function saveShard(name) {
   const data = shardCache[name];
   if (data === undefined) return;
+
+  // 1. 写入 SQLite
+  const db = getDb();
+  if (db) {
+    try {
+      if (name === 'core') {
+        // core: 分别保存到 settings, users, technicians, stores
+        if (data.settings) {
+          const upsert = db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)');
+          const tx = db.transaction(() => {
+            Object.entries(data.settings).forEach(([k, v]) => {
+              upsert.run(k, typeof v === 'object' ? JSON.stringify(v) : String(v));
+            });
+          });
+          tx();
+        }
+        ['users', 'technicians', 'stores'].forEach(t => {
+          if (data[t]) saveArrayToSQLite(db, t, data[t]);
+        });
+      } else if (SHARD_TO_TABLE[name]) {
+        saveArrayToSQLite(db, SHARD_TO_TABLE[name], data);
+      }
+    } catch(e) {
+      console.error('[SQLite] 保存 ' + name + ' 失败:', e.message);
+    }
+  }
+
+  // 2. 同时写入 JSON 分片（安全兜底）
   const plain = JSON.stringify(data);
   const enc = '\uFEFF' + encrypt(plain);
   const fp = shardPath(name);
   const tmp = fp + '.tmp';
-  fs.writeFileSync(tmp, enc, 'utf-8');
-  fs.renameSync(tmp, fp);
+  try {
+    fs.writeFileSync(tmp, enc, 'utf-8');
+    fs.renameSync(tmp, fp);
+  } catch(e) {
+    console.error('[分片] JSON写入失败 ' + name, e.message);
+  }
+}
+
+// 批量写入 SQLite 表（全量替换）
+function saveArrayToSQLite(db, table, items) {
+  if (!Array.isArray(items)) return;
+  // 获取表字段
+  let cols;
+  try {
+    cols = db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name);
+  } catch(e) { return; }
+  if (cols.length === 0) return;
+
+  // 清空旧数据 + 批量插入
+  const tx = db.transaction(() => {
+    db.prepare(`DELETE FROM ${table}`).run();
+    if (items.length === 0) return;
+    const insert = db.prepare(`INSERT OR IGNORE INTO ${table} (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`);
+    items.forEach(item => {
+      const vals = cols.map(col => {
+        const v = item[col];
+        return (Array.isArray(v) || (typeof v === 'object' && v !== null)) ? JSON.stringify(v) : v;
+      });
+      try { insert.run(...vals); } catch(e) {}
+    });
+  });
+  tx();
 }
 
 function migrateToShards() {

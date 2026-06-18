@@ -3791,8 +3791,10 @@ app.post('/api/quotation/status', requireAuth, (req, res) => {
 app.post('/api/quotation/delete', requireAuth, (req, res) => {
   const data = readData();
   if (!data.quotations) data.quotations = [];
+  const q = data.quotations.find(x => x.id === req.body.id);
+  if (q) moveToTrash('quotation', q, req.session.user);
   data.quotations = data.quotations.filter(q => q.id !== req.body.id);
-  saveData(data); res.json({ok:true});
+  saveData(data); res.json({ok:true, message:'已移至回收站'});
 });
 
 // 复制报价单
@@ -4202,8 +4204,10 @@ app.post('/api/purchase/payment', requireAuth, (req, res) => {
 app.post('/api/purchase/delete', requireAuth, (req, res) => {
   const data = readData();
   if (!data.purchases) data.purchases = [];
+  const p = data.purchases.find(x => x.id === req.body.id);
+  if (p) moveToTrash('purchase', p, req.session.user);
   data.purchases = data.purchases.filter(p => p.id !== req.body.id);
-  saveData(data); res.json({ok:true});
+  saveData(data); res.json({ok:true, message:'已移至回收站'});
 });
 
 // 复制订货单
@@ -4261,6 +4265,8 @@ app.post('/api/bulletin/delete', requireAdmin, (req, res) => {
   const data = readData();
   const id = req.body.id;
   if (id && data.bulletins) {
+    const b = data.bulletins.find(x => x.id === id);
+    if (b) moveToTrash('bulletin', b, req.session.user);
     data.bulletins = data.bulletins.filter(b => b.id !== id);
     saveData(data);
     logAction(req.session.user.name, '删除公告', '删除历史公告');
@@ -5648,6 +5654,8 @@ app.get('/store/switch/:id', requireAuth, (req, res) => {
 app.get('/store/:id/delete', requireAuth, (req, res) => {
   if (req.params.id === 'default') return res.send('无法删除默认门店');
   const data = readData();
+  const store = (data.stores||[]).find(s => s.id === req.params.id);
+  if (store) moveToTrash('store', store, req.session.user);
   data.stores = (data.stores||[]).filter(s => s.id !== req.params.id);
   if (req.session.storeId === req.params.id) req.session.storeId = 'default';
   saveData(data);
@@ -6188,6 +6196,8 @@ app.post('/api/transfer/status', requireAuth, (req, res) => {
 // 删除调货单
 app.get('/transfer/:id/delete', requireAuth, (req, res) => {
   const data = readData();
+  const t = (data.transfers||[]).find(x => x.id === req.params.id);
+  if (t) moveToTrash('transfer', t, req.session.user);
   data.transfers = (data.transfers||[]).filter(t => t.id !== req.params.id);
   saveData(data);
   res.redirect('/transfers');
@@ -6278,6 +6288,8 @@ app.post('/api/knowledge/update', requireAuth, (req, res) => {
 
 app.get('/knowledge/:id/delete', requireAuth, (req, res) => {
   const data = readData();
+  const k = (data.knowledge||[]).find(x => x.id === req.params.id);
+  if (k) moveToTrash('knowledge', k, req.session.user);
   data.knowledge = (data.knowledge||[]).filter(k => k.id !== req.params.id);
   saveData(data);
   res.redirect('/knowledge');

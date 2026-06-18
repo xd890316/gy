@@ -238,11 +238,13 @@ function loadFromSQLite(table) {
     return rows.map(r => {
       const obj = {};
       for (const [k, v] of Object.entries(r)) {
+        // SQLite 字段名 → 驼峰（优先用映射表，其次自动转换）
+        var camelKey = SQL_TO_JSON_FIELDS[k] || k.replace(/_([a-z])/g, function(m, c) { return c.toUpperCase(); });
         // 尝试解析 JSON 字符串字段
         if (typeof v === 'string' && (v.startsWith('[') || v.startsWith('{')) && v !== '[]') {
-          try { obj[k] = JSON.parse(v); } catch(e) { obj[k] = v; }
+          try { obj[camelKey] = JSON.parse(v); } catch(e) { obj[camelKey] = v; }
         } else {
-          obj[k] = v;
+          obj[camelKey] = v;
         }
       }
       return obj;
@@ -418,6 +420,12 @@ const JSON_TO_SQL_FIELDS = {
   'userName': 'user_name',
   'wechatBindings': 'wechat_bindings',
 };
+
+// 构建 SQL → JSON 反向映射（放在 JSON_TO_SQL_FIELDS 之后）
+const SQL_TO_JSON_FIELDS = {};
+for (var jk in JSON_TO_SQL_FIELDS) {
+  SQL_TO_JSON_FIELDS[JSON_TO_SQL_FIELDS[jk]] = jk;
+}
 
 function saveArrayToSQLite(db, table, items) {
   if (!Array.isArray(items)) return;

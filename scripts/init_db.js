@@ -146,19 +146,40 @@ const tables = [
   `CREATE INDEX IF NOT EXISTS idx_orders_phone ON orders(customer_phone)`,
   `CREATE INDEX IF NOT EXISTS idx_orders_created ON orders(created_at)`,
 
-  // 9. 送货单
+  // 9. 送货单（含完整工单字段，与 orders 结构一致）
   `CREATE TABLE IF NOT EXISTS deliveries (
     id TEXT PRIMARY KEY,
-    order_id TEXT,
     order_no TEXT,
     customer_name TEXT,
     customer_phone TEXT,
-    technician TEXT DEFAULT '',
-    address TEXT DEFAULT '',
-    items TEXT DEFAULT '',
-    note TEXT DEFAULT '',
-    remind_at TEXT,
+    device_type TEXT DEFAULT '',
+    device_model TEXT DEFAULT '',
+    device_password TEXT DEFAULT '',
+    fault_description TEXT DEFAULT '',
+    repair_type TEXT DEFAULT '',
+    urgency TEXT DEFAULT '普通',
     status TEXT DEFAULT 'pending',
+    technician TEXT DEFAULT '',
+    parts_cost REAL DEFAULT 0,
+    labor_fee REAL DEFAULT 0,
+    total_fee REAL DEFAULT 0,
+    use_custom_price INTEGER DEFAULT 0,
+    custom_total_price REAL DEFAULT 0,
+    payment_method TEXT DEFAULT '微信',
+    payment_status TEXT DEFAULT '未支付',
+    notes TEXT DEFAULT '',
+    rating INTEGER DEFAULT 0,
+    rating_note TEXT DEFAULT '',
+    order_type TEXT DEFAULT 'delivery',
+    customer_type TEXT DEFAULT '个人客户',
+    paid TEXT DEFAULT '0',
+    payment TEXT DEFAULT '',
+    settlement TEXT DEFAULT '现结',
+    delivery TEXT DEFAULT '{}',
+    timeline TEXT DEFAULT '[]',
+    created_by TEXT DEFAULT '',
+    completed_at TEXT,
+    remind_at TEXT,
     store_id TEXT DEFAULT 'default',
     created_at TEXT NOT NULL,
     updated_at TEXT
@@ -306,6 +327,55 @@ db.transaction(() => {
   });
 })();
 console.log('[数据库] 建表完成！');
+
+// ===== 迁移：为已有表补充缺失字段 =====
+console.log('[数据库] 检查字段迁移...');
+function migrateTable(table, columns) {
+  // 获取当前表的所有列名
+  var existing = db.prepare('PRAGMA table_info(' + table + ')').all().map(function(c){ return c.name; });
+  columns.forEach(function(col) {
+    if (existing.indexOf(col.name) === -1) {
+      try {
+        db.exec('ALTER TABLE ' + table + ' ADD COLUMN ' + col.name + ' ' + col.type + ' DEFAULT ' + (col.default || 'NULL'));
+        console.log('  新增列: ' + table + '.' + col.name);
+      } catch(e) {
+        console.log('  跳过列 ' + table + '.' + col.name + ': ' + e.message.substring(0,30));
+      }
+    }
+  });
+}
+
+// 送货单补充字段（老数据库升级用）
+migrateTable('deliveries', [
+  {name:'device_type', type:'TEXT', default:"''"},
+  {name:'device_model', type:'TEXT', default:"''"},
+  {name:'device_password', type:'TEXT', default:"''"},
+  {name:'fault_description', type:'TEXT', default:"''"},
+  {name:'repair_type', type:'TEXT', default:"''"},
+  {name:'urgency', type:'TEXT', default:"'普通'"},
+  {name:'parts_cost', type:'REAL', default:'0'},
+  {name:'labor_fee', type:'REAL', default:'0'},
+  {name:'total_fee', type:'REAL', default:'0'},
+  {name:'use_custom_price', type:'INTEGER', default:'0'},
+  {name:'custom_total_price', type:'REAL', default:'0'},
+  {name:'payment_method', type:'TEXT', default:"'微信'"},
+  {name:'payment_status', type:'TEXT', default:"'未支付'"},
+  {name:'rating', type:'INTEGER', default:'0'},
+  {name:'rating_note', type:'TEXT', default:"''"},
+  {name:'order_type', type:'TEXT', default:"'delivery'"},
+  {name:'customer_type', type:'TEXT', default:"'个人客户'"},
+  {name:'paid', type:'TEXT', default:"'0'"},
+  {name:'payment', type:'TEXT', default:"''"},
+  {name:'settlement', type:'TEXT', default:"'现结'"},
+  {name:'delivery', type:'TEXT', default:"'{}'"},
+  {name:'timeline', type:'TEXT', default:"'[]'"},
+  {name:'created_by', type:'TEXT', default:"''"},
+  {name:'completed_at', type:'TEXT'},
+  {name:'address', type:'TEXT', default:"''"},
+  {name:'items', type:'TEXT', default:"''"},
+  {name:'note', type:'TEXT', default:"''"},
+]);
+console.log('[数据库] 字段迁移完成！');
 
 // 验证表是否存在
 const tableList = db.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all();

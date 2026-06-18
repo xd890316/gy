@@ -6493,6 +6493,18 @@ app.get('/finance', requirePerm('finance:view'), (req, res) => {
   const partsCost = orders.reduce((s,o) => s+(o.partsCost||0), 0);
   const purchaseTotal = purchases.reduce((s,p) => s+(p.items||[]).reduce((si,i) => si+(i.price||0)*(i.qty||1),0), 0);
   const profit = revenue - partsCost;
+  // 优惠券抵扣统计
+  var couponDiscount = 0;
+  var couponUsed = 0;
+  (data.coupons||[]).forEach(function(c){
+    (c.useLog||[]).forEach(function(log){
+      var t = new Date(log.usedAt);
+      if (t >= start && t <= end) {
+        couponDiscount += log.discount || 0;
+        couponUsed++;
+      }
+    });
+  });
 
   const pmMap = {}; orders.forEach(o => { const pm = o.paymentMethod||'现金'; pmMap[pm] = (pmMap[pm]||0)+(o.totalFee||0); });
   const pmRows = Object.entries(pmMap).map(([k,v]) => '<tr class="border-b"><td class="px-4 py-2 text-sm">'+k+'</td><td class="px-4 py-2 text-sm text-right font-medium">¥'+v.toFixed(2)+'</td><td class="px-4 py-2 text-sm text-right">'+(v/revenue*100).toFixed(1)+'%</td></tr>').join('');
@@ -7080,11 +7092,21 @@ app.get('/api/parts/alternatives/:id', requireAuth, (req, res) => {
 app.get('/coupons', requirePerm('coupon:*'), (req, res) => {
   const data = readData();
   var coupons = data.coupons || [];
+  // 优惠券财务统计
+  var totalDiscount = 0;
+  var totalUsed = 0;
+  var totalFree = 0;
+  coupons.forEach(function(c){
+    totalUsed += c.useCount || 0;
+    totalDiscount += c.totalDiscount || 0;
+    totalFree += c.freeServiceCount || 0;
+  });
+  var stats = '<div class="grid grid-cols-4 gap-3 mb-4"><div class="bg-white rounded-xl border p-3"><p class="text-xs text-slate-500">总优惠券</p><p class="text-xl font-bold mt-1">'+coupons.length+'</p></div><div class="bg-white rounded-xl border p-3"><p class="text-xs text-slate-500">已核销(金额)</p><p class="text-xl font-bold mt-1 text-amber-600">'+(totalUsed-totalFree)+'</p></div><div class="bg-white rounded-xl border p-3"><p class="text-xs text-slate-500">已核销(免费)</p><p class="text-xl font-bold mt-1 text-blue-600">'+totalFree+'</p></div><div class="bg-white rounded-xl border p-3"><p class="text-xs text-slate-500">累计抵扣金额</p><p class="text-xl font-bold mt-1 text-purple-600">¥'+totalDiscount.toFixed(2)+'</p></div></div>';
   var rows = coupons.sort(function(a,b){return new Date(b.createdAt) - new Date(a.createdAt)}).map(function(c){
     var nm = c.name ? '<div class="text-xs text-slate-400">'+sanitize(c.name)+'</div>' : '';
     return '<tr class="border-b text-sm"><td class="px-3 py-2"><span class="font-mono">'+c.code+'</span>'+nm+'</td><td class="px-3 py-2">'+(c.type==='fixed'?'¥'+c.value: c.type==='count'?c.value+'次免费': c.value+'%off')+'</td><td class="px-3 py-2 text-xs text-slate-500">¥'+(c.minAmount||0).toFixed(0)+'</td><td class="px-3 py-2">'+(c.useCount||0)+'/'+(c.maxUses||'∞')+'</td><td class="px-3 py-2"><span class="text-xs '+(c.expiresAt?(new Date(c.expiresAt) > new Date()?'text-green-600 font-medium':'text-red-600'):'text-blue-600 font-medium')+'">'+(c.expiresAt?(new Date(c.expiresAt) > new Date()?'有效':'已过期'):'永久有效')+'</span></td><td class="px-3 py-2 text-xs text-slate-500">'+(c.expiresAt?new Date(c.expiresAt).toLocaleDateString('zh-CN'):'无限制')+'</td><td class="px-3 py-2"><button onclick="delCoupon(\u0027'+c.id+'\u0027)" class="text-red-500 text-xs hover:underline">删除</button></td></tr>';
   }).join('');
-  res.send(html('优惠券管理','<div class="max-w-6xl mx-auto"><div class="bg-white rounded-xl border p-4 mb-4"><form method="POST" action="/api/coupon/create" class="grid grid-cols-4 gap-3 items-end">'+
+  res.send(html('优惠券管理','<div class="max-w-6xl mx-auto">'+stats+'<div class="bg-white rounded-xl border p-4 mb-4"><form method="POST" action="/api/coupon/create" class="grid grid-cols-4 gap-3 items-end">'+
   '<div><label class="block text-xs text-slate-500 mb-1">名称</label><input type="text" name="name" class="border rounded px-2 py-1.5 text-sm w-full" placeholder="如: 新客户优惠"></div>'+
   '<div><label class="block text-xs text-slate-500 mb-1">优惠码 <span class="text-slate-300">(留空自动生成)</span></label><div class="flex gap-1"><input type="text" name="code" id="couponCode" class="border rounded px-2 py-1.5 text-sm w-full" placeholder="留空自动生成8位码"></div></div>'+
   '<div><label class="block text-xs text-slate-500 mb-1">类型</label><select name="type" id="couponType" onchange="toggleCouponType()" class="border rounded px-2 py-1.5 text-sm w-full"><option value="fixed">固定金额</option><option value="percent">百分比</option><option value="count">按次免费</option></select></div>'+
@@ -7099,16 +7121,16 @@ app.get('/coupons', requirePerm('coupon:*'), (req, res) => {
   '<div class="flex gap-2 items-end"><div class="flex-1"><label class="block text-xs text-slate-500 mb-1">输入客户提供的优惠码</label><input type="text" id="redeemCode" class="border rounded px-3 py-2 text-sm w-full" placeholder="输入优惠码"></div>'+
   '<div><label class="block text-xs text-slate-500 mb-1">订单金额(¥)</label><input type="number" id="redeemAmount" step="0.01" class="border rounded px-3 py-2 text-sm w-28" placeholder="0"></div>'+
   '<button onclick="redeemCoupon()" class="px-4 py-2 bg-green-600 hover:bg-green-500 text-white rounded-lg text-sm">核销</button></div>'+
-  '<div id="redeemResult" class="mt-3 hidden"></div></div>'+
+  '<div id="redeemResult" class="mt-3 hidden"></div>'+
+  '<div id="redeemConfirmArea" class="mt-3 hidden"><div id="redeemConfirmMsg" class="p-3 bg-green-50 border border-green-200 rounded-lg text-sm"></div><button onclick="confirmUse()" class="mt-2 px-3 py-1 bg-green-600 hover:bg-green-500 text-white rounded text-xs">确认使用</button><input type="hidden" id="redeemCodeToUse" value=""><input type="hidden" id="redeemDiscountToUse" value="0"></div></div>'+
 
   '<div class="bg-white rounded-xl border overflow-hidden"><table class="w-full"><thead><tr class="bg-slate-50 text-xs text-slate-500"><th class="px-3 py-2 text-left">优惠码</th><th class="px-3 py-2 text-left">优惠</th><th class="px-3 py-2 text-left">最低消费</th><th class="px-3 py-2 text-left">使用次数</th><th class="px-3 py-2 text-left">状态</th><th class="px-3 py-2 text-left">有效期</th><th class="px-3 py-2 text-left">操作</th></tr></thead><tbody>'+(rows||'<tr><td colspan="7" class="text-center py-8 text-slate-400">暂无优惠券</td></tr>')+'</tbody></table></div></div>'+
   '<script>'+
   'function toggleCouponType(){var t=document.getElementById("couponType").value;document.getElementById("valueField").className=t==="count"?"hidden":"block";document.getElementById("valueField").querySelector("input").required=t!=="count";document.getElementById("valueField").querySelector("input").disabled=t==="count";document.getElementById("countField").className=t==="count"?"block":"hidden";document.getElementById("countField").querySelector("input").required=t==="count";document.getElementById("countField").querySelector("input").disabled=t!=="count"}'+
   'toggleCouponType();'+
-  'function delCoupon(i){if(!confirm("确认删除？"))return;fetch("/api/coupon/delete",{method:"POST",headers:{"Content-Type":"application/json","x-csrf-token":getCsrfToken()},body:JSON.stringify({id:i})}).then(function(r){return r.json()}).then(function(d){alert(d.message);location.reload()})}'+
-  'function showRedeemResult(d,cd){var el=document.getElementById("redeemResult");el.classList.remove("hidden");if(d.valid){el.innerHTML="<div class=\'p-3 bg-green-50 border border-green-200 rounded-lg text-sm\'>✅ "+d.message+"<br><span class=\'text-xs text-slate-500\'>点击确认后，优惠将被使用</span><button onclick=\'confirmUse(\\u0022"+cd+"\\u0022)\' class=\'mt-2 px-3 py-1 bg-green-600 text-white rounded text-xs hover:bg-green-500\'>确认使用</button></div>";el.className="mt-3"}else{el.innerHTML="<div class=\'p-3 bg-red-50 border border-red-200 rounded-lg text-sm\'>❌ "+d.message+"</div>";el.className="mt-3"}}'+
-  'function redeemCoupon(){var cd=document.getElementById("redeemCode").value.trim();var amt=parseFloat(document.getElementById("redeemAmount").value)||0;if(!cd)return alert("请输入优惠码");fetch("/api/coupon/validate",{method:"POST",headers:{"Content-Type":"application/json","x-csrf-token":getCsrfToken()},body:JSON.stringify({code:cd,amount:amt})}).then(function(r){return r.json()}).then(function(d){showRedeemResult(d,cd)})}'+
-  'function confirmUse(cd){fetch("/api/coupon/use",{method:"POST",headers:{"Content-Type":"application/json","x-csrf-token":getCsrfToken()},body:JSON.stringify({code:cd})}).then(function(r){return r.json()}).then(function(d){alert(d.message);location.reload()})}'+
+  'function delCoupon(i){if(!confirm("删除?"))return;fetch("/api/coupon/delete",{method:"POST",headers:{"Content-Type":"application/json","x-csrf-token":getCsrfToken()},body:JSON.stringify({id:i})}).then(function(r){return r.json()}).then(function(d){alert(d.message);location.reload()})}'+
+  'function redeemCoupon(){var cd=document.getElementById("redeemCode").value.trim();var amt=parseFloat(document.getElementById("redeemAmount").value)||0;if(!cd)return alert("输入优惠码");fetch("/api/coupon/validate",{method:"POST",headers:{"Content-Type":"application/json","x-csrf-token":getCsrfToken()},body:JSON.stringify({code:cd,amount:amt})}).then(function(r){return r.json()}).then(function(d){var el=document.getElementById("redeemResult");var ca=document.getElementById("redeemConfirmArea");el.classList.remove("hidden");ca.classList.add("hidden");if(d.valid){var discount=parseFloat(d.discount)||0;document.getElementById("redeemDiscountToUse").value=discount;el.innerHTML="<div class=\'p-3 bg-green-50 border border-green-200 rounded-lg text-sm\'>✅ "+d.message+"</div>";document.getElementById("redeemConfirmMsg").innerHTML=d.message+"<br><span class=\'text-xs text-slate-500\'>确认后将立即使用</span>";document.getElementById("redeemCodeToUse").value=cd;ca.classList.remove("hidden")}else{el.innerHTML="<div class=\'p-3 bg-red-50 border border-red-200 rounded-lg text-sm\'>❌ "+d.message+"</div>"}})}'+
+  'function confirmUse(){var cd=document.getElementById("redeemCodeToUse").value;var disc=parseFloat(document.getElementById("redeemDiscountToUse").value)||0;if(!cd)return;fetch("/api/coupon/use",{method:"POST",headers:{"Content-Type":"application/json","x-csrf-token":getCsrfToken()},body:JSON.stringify({code:cd,discount:disc})}).then(function(r){return r.json()}).then(function(d){alert(d.message);location.reload()})}'+
   '</script>', req.session.user));
 });
 
@@ -7168,9 +7190,15 @@ app.post('/api/coupon/use', requireAuth, (req, res) => {
   if (coupon.expiresAt && new Date(coupon.expiresAt) < new Date()) return res.json({message:'优惠码已过期'});
   if ((coupon.useCount||0) >= (coupon.maxUses||99999)) return res.json({message:'已达使用上限'});
   coupon.useCount = (coupon.useCount||0) + 1;
-  // 记录使用日志
-  if (!coupon.useLog) coupon.useLog = [];
-  coupon.useLog.push({ usedBy: req.session.user.name, usedAt: new Date().toISOString() });
+  // 记录使用日志（含折扣金额/免费次数）
+  if (!Array.isArray(coupon.useLog)) coupon.useLog = [];
+  var discountAmount = parseFloat(req.body.discount) || 0;
+  var logType = coupon.type === 'count' ? 'free' : 'discount';
+  var logValue = coupon.type === 'count' ? (coupon.value||1) : discountAmount;
+  coupon.useLog.push({ usedBy: req.session.user.name, usedAt: new Date().toISOString(), type: logType, value: logValue, discount: discountAmount });
+  // 累计优惠总金额
+  coupon.totalDiscount = (coupon.totalDiscount||0) + discountAmount;
+  coupon.freeServiceCount = (coupon.freeServiceCount||0) + (coupon.type === 'count' ? 1 : 0);
   saveData(data);
   logAction(req.session.user.name, '核销优惠券', coupon.code+' '+(coupon.name||''));
   var typeLabel = coupon.type === 'count' ? '免费服务 '+coupon.value+' 次' : coupon.type === 'fixed' ? '¥'+coupon.value : coupon.value+'%';

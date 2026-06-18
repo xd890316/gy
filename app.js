@@ -240,8 +240,8 @@ function loadFromSQLite(table) {
       for (const [k, v] of Object.entries(r)) {
         // SQLite 字段名 → 驼峰（优先用映射表，其次自动转换）
         var camelKey = SQL_TO_JSON_FIELDS[k] || k.replace(/_([a-z])/g, function(m, c) { return c.toUpperCase(); });
-        // 尝试解析 JSON 字符串字段
-        if (typeof v === 'string' && (v.startsWith('[') || v.startsWith('{')) && v !== '[]') {
+        // 尝试解析 JSON 字符串字段（包括空数组 []）
+        if (typeof v === 'string' && (v.startsWith('[') || v.startsWith('{'))) {
           try { obj[camelKey] = JSON.parse(v); } catch(e) { obj[camelKey] = v; }
         } else {
           obj[camelKey] = v;

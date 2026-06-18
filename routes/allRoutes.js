@@ -1109,6 +1109,49 @@ app.get('/orders', requireAuth, (req, res) => {
       });
     }
   });
+  // ===== 语音提醒：新工单语音播报 =====
+  (function(){
+    var lastCheck = Date.now();
+    var enabled = localStorage.getItem('voiceAlert') !== 'off';
+    function speak(text) {
+      if (!enabled) return;
+      try {
+        var u = new SpeechSynthesisUtterance(text);
+        u.lang = 'zh-CN';
+        u.rate = 0.85;
+        speechSynthesis.speak(u);
+      } catch(e) {}
+    }
+    function checkNewOrders() {
+      fetch('/api/orders/voice-check?since='+lastCheck).then(function(r){return r.json()}).then(function(d){
+        if (d.orders && d.orders.length > 0) {
+          d.orders.forEach(function(o){
+            if (o.status === '待处理') {
+              var urg = o.urgency === '特急' ? '特急 ' : o.urgency === '紧急' ? '紧急 ' : '';
+              speak('有新工单，'+urg+o.customerName+'，'+(o.deviceType||''));
+            }
+          });
+        }
+        lastCheck = d.serverTime || Date.now();
+      }).catch(function(){});
+    }
+    // 每30秒检查一次
+    setInterval(checkNewOrders, 30000);
+    // 页面可见时立即检查
+    document.addEventListener('visibilitychange', function(){if(!document.hidden)checkNewOrders()});
+    // 显示语音开关
+    var btn = document.createElement('button');
+    btn.innerHTML = '🔊';
+    btn.title = enabled ? '语音提醒已开启' : '语音提醒已关闭';
+    btn.onclick = function() {
+      enabled = !enabled;
+      localStorage.setItem('voiceAlert', enabled ? 'on' : 'off');
+      btn.title = enabled ? '语音提醒已开启' : '语音提醒已关闭';
+      if (enabled) speak('语音提醒已开启');
+    };
+    btn.style.cssText = 'position:fixed;bottom:20px;right:20px;z-index:999;width:44px;height:44px;border-radius:50%;background:#3b82f6;color:#fff;border:none;font-size:20px;cursor:pointer;box-shadow:0 2px 12px rgba(0,0,0,.2)';
+    document.body.appendChild(btn);
+  })();
 </script>`, req.session.user));
 });
 
@@ -1589,7 +1632,7 @@ function completeDelivery(id){
   }
   var content = renderDeliveryContent();
   if (isTechUser) {
-    res.send('<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>送货单详情</title><script src="'+tailwindSrc+'"></script><style>*{font-family:-apple-system,\'PingFang SC\',\'Microsoft YaHei\',sans-serif}body{background:#f1f5f9}.badge{padding:2px 10px;border-radius:999px;font-size:.75rem;font-weight:600}</style></head><body><div class="max-w-4xl mx-auto p-4"><div class="flex items-center gap-3 mb-4"><a href="/tech/dashboard" class="text-slate-400 hover:text-slate-600">&larr; 返回工作台</a></div>'+content+'</div></body></html>');
+    res.send('<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>送货单详情</title><script src="'+tailwindSrc+'"></script><style>*{font-family:-apple-system,\'PingFang SC\',\'Microsoft YaHei\',sans-serif}body{background:#f1f5f9}.badge{padding:2px 10px;border-radius:999px;font-size:.75rem;font-weight:600}</style></head><body><div class="max-w-4xl mx-auto p-4"><div class="flex items-center gap-3 mb-4"><a href="/tech/dashboard" class="text-slate-400 hover:text-slate-600">&larr; 返回工作台</a></div>'+content+'</div><script>var lc=1781760264332;setInterval(function(){fetch("/api/orders/voice-check?since="+lc).then(function(r){return r.json()}).then(function(d){if(d.orders&&d.orders.length>0){d.orders.forEach(function(o){if(o.status==="待处理"){try{var u=new SpeechSynthesisUtterance("新工单 "+o.customerName+" "+(o.deviceType||""));u.lang="zh-CN";u.rate=0.85;speechSynthesis.speak(u)}catch(e){}}})}lc=d.serverTime||Date.now()})},30000);</script></body></html>');
   } else {
     res.send(html('送货单详情', content, displayUser));
   }
@@ -7126,6 +7169,20 @@ app.post('/api/member/delete', requirePerm('member:*'), (req, res) => {
   data.customers = (data.customers||[]).filter(function(c) { return c.id !== req.body.id; });
   saveData(data);
   res.json({message:'已删除'});
+});
+
+
+
+// ========== 语音提醒 API ==========
+app.get('/api/orders/voice-check', requireAuth, (req, res) => {
+  const data = readData();
+  var since = req.query.since ? new Date(parseInt(req.query.since)) : new Date(Date.now() - 60000);
+  var newOrders = data.orders.filter(function(o){
+    return new Date(o.createdAt) > since;
+  }).sort(function(a,b){return new Date(b.createdAt) - new Date(a.createdAt)}).slice(0,5).map(function(o){
+    return { orderNo: o.orderNo, customerName: o.customerName, deviceType: o.deviceType, createdAt: o.createdAt, status: o.status, urgency: o.urgency };
+  });
+  res.json({ orders: newOrders, serverTime: Date.now() });
 });
 
 app.get('/api/report-data', requireAuth, (req, res) => {

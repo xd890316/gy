@@ -1622,7 +1622,7 @@ app.get('/order/:id', requireAuth, (req, res) => {
       <div class="flex items-center gap-3"><a href="${order.orderType === 'delivery' ? '/deliveries' : '/orders'}" class="text-slate-400 hover:text-slate-600">&larr;</a><div><h1 class="text-2xl font-bold">${order.orderType === 'delivery' ? '送货单详情' : '工单详情'}</h1><p class="text-slate-500 text-sm">${order.orderNo}</p></div></div>
       <div class="flex gap-2 no-print">
         ${order.orderType !== 'delivery' ? '<a href="/order/'+order.id+'/edit" class="px-3 py-2 border border-blue-300 text-blue-600 rounded-lg text-sm hover:bg-blue-50">编辑</a>' : ''}
-        ${order.orderType !== 'delivery' ? '<a href="/order/'+order.id+'/print" target="_blank" class="px-3 py-2 border rounded-lg text-sm hover:bg-slate-50">打印</a><a href="/order/'+order.id+'/receipt-print" target="_blank" class="px-3 py-2 border rounded-lg text-sm hover:bg-purple-50 text-purple-600">小票</a>' : ''}
+        ${order.orderType !== 'delivery' ? '<a href="/order/'+order.id+'/print" target="_blank" class="px-3 py-2 border rounded-lg text-sm hover:bg-slate-50">打印</a><a href="/order/'+order.id+'/receipt-print" target="_blank" class="px-3 py-2 border rounded-lg text-sm hover:bg-purple-50 text-purple-600">小票</a><button onclick="shareOrder(\''+order.id+'\')" class="px-3 py-2 border rounded-lg text-sm hover:bg-sky-50 text-sky-600 cursor-pointer">分享进度</button>' : ''}
         ${order.orderType !== 'delivery' ? '<a href="/api/export/order/'+order.id+'/xlsx" class="px-3 py-2 bg-green-600 text-white rounded-lg text-sm hover:bg-green-500">导出 Excel</a>' : ''}
         ${order.orderType !== 'delivery' ? '<a href="/api/export/order/'+order.id+'/pdf" target="_blank" class="px-3 py-2 bg-blue-600 text-white rounded-lg text-sm hover:bg-blue-500">导出 PDF</a>' : ''}
         <a href="/order/${order.id}/delete" class="px-3 py-2 bg-red-500 text-white rounded-lg text-sm" onclick="return confirm('确认删除？')">删除</a>
@@ -1754,9 +1754,22 @@ app.get('/order/:id', requireAuth, (req, res) => {
       </div>
     </div>
   </div>
-  <script>function editNotes(){document.getElementById('notesEditForm').classList.remove('hidden')}function cancelNotesEdit(){document.getElementById('notesEditForm').classList.add('hidden')}function showWarrantyEdit(){document.getElementById('warrantyModal').classList.remove('hidden')}function closeWarrantyEdit(){document.getElementById('warrantyModal').classList.add('hidden')}function completeDelivery(id){if(!confirm('确认标记为已送达？'))return;fetch('/api/delivery/complete',{method:'POST',headers:{'Content-Type':'application/json','x-csrf-token':getCsrfToken()},body:JSON.stringify({id:id})}).then(function(r){return r.json()}).then(function(d){if(d.ok)location.reload()})}</script>
+  <script>function editNotes(){document.getElementById('notesEditForm').classList.remove('hidden')}function cancelNotesEdit(){document.getElementById('notesEditForm').classList.add('hidden')}function showWarrantyEdit(){document.getElementById('warrantyModal').classList.remove('hidden')}function closeWarrantyEdit(){document.getElementById('warrantyModal').classList.add('hidden')}function completeDelivery(id){if(!confirm('确认标记为已送达？'))return;fetch('/api/delivery/complete',{method:'POST',headers:{'Content-Type':'application/json','x-csrf-token':getCsrfToken()},body:JSON.stringify({id:id})}).then(function(r){return r.json()}).then(function(d){if(d.ok)location.reload()})}
+  function shareOrder(id){fetch('/api/order/share-token',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:id})}).then(r=>r.json()).then(d=>{if(d.token){var url=location.origin+'/track/'+d.token;if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(url).then(function(){alert('分享链接已复制:\n'+url)}).catch(function(){prompt('请复制链接发给客户:',url)})}else{prompt('请复制链接发给客户:',url)}}else{alert(d.error||'生成失败')}})}</script>
   <div id="warrantyModal" class="hidden fixed inset-0 bg-black/30 flex items-center justify-center z-50" onclick="if(event.target===this)closeWarrantyEdit()"><div class="bg-white rounded-xl p-6 w-96 shadow-xl" onclick="event.stopPropagation()"><h3 class="font-semibold mb-1">设置保修截止日期</h3><p class="text-xs text-slate-400 mb-4">可单独修改此工单的保修期限</p><form method="POST" action="/order/${order.id}/set-warranty" class="space-y-3"><div><label class="block text-xs text-slate-500 mb-1">保修截止日期</label><input type="date" name="warrantyEndDate" value="${order.warrantyEndDate ? new Date(order.warrantyEndDate).toISOString().slice(0,10) : new Date(Date.now()+365*86400000).toISOString().slice(0,10)}" class="w-full border rounded-lg px-3 py-2 text-sm"></div><div><label class="block text-xs text-slate-500 mb-1">备注（选填）</label><input type="text" name="remark" class="w-full border rounded-lg px-3 py-2 text-sm" placeholder="如: 客户要求延长保修"></div><div class="flex gap-2 justify-end pt-2"><button type="button" onclick="closeWarrantyEdit()" class="px-4 py-2 border rounded-lg text-sm text-slate-600 hover:bg-slate-50">取消</button><button type="submit" class="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm hover:bg-blue-500">保存</button></div></form></div></div>
   `, req.session.user));
+});
+
+// 生成工单分享令牌
+app.post('/api/order/share-token', requireAuth, (req, res) => {
+  const data = readData();
+  const order = data.orders.find(o => o.id === req.body.id);
+  if (!order) return res.json({error:'工单不存在'});
+  if (!order.shareToken) {
+    order.shareToken = Date.now().toString(36) + Math.random().toString(36).slice(2,8);
+    saveData(data);
+  }
+  res.json({token: order.shareToken});
 });
 
 // ========== 编辑工单 ==========
@@ -5573,6 +5586,18 @@ function toggleOrder(idx){
 }
 </script>
 </body></html>`);
+});
+
+// ========== 维修进度分享（直接链接） ==========
+app.get('/track/:token', (req, res) => {
+  const data = readData();
+  const order = data.orders.find(o => o.shareToken === req.params.token) || data.orders.find(o => o.id === req.params.token);
+  if (!order) return res.redirect('/track?msg='+encodeURIComponent('链接无效，请重新查询'));
+  if (!order.shareToken) { order.shareToken = req.params.token; saveData(data); }
+  const s = data.settings;
+  const localTW = fs.existsSync(path.join(PUBLIC_DIR,'js/tailwind.js'))?'/js/tailwind.js':tailwindSrc;
+  const sm = {'待处理':'background:#fed7aa;color:#c2410c','维修中':'background:#dbeafe;color:#2563eb','已完成':'background:#dcfce7;color:#16a34a','已取消':'background:#e5e7eb;color:#6b7280'};
+  res.send('<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>维修进度 - '+sanitize(s.storeName)+'</title><script src="'+localTW+'"></script><style>*{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;margin:0;padding:0;box-sizing:border-box}body{min-height:100vh;background:linear-gradient(135deg,#f0f4ff,#e8f0fe);padding:16px}.card{background:#fff;border-radius:16px;padding:24px;box-shadow:0 4px 20px rgba(0,0,0,.06);border:1px solid #e2e8f0;max-width:480px;margin:0 auto;animation:fadeUp .5s ease-out}@keyframes fadeUp{from{opacity:0;transform:translateY(20px)}to{opacity:1;transform:translateY(0)}}.info-row{display:flex;justify-content:space-between;padding:6px 0;font-size:13px;border-bottom:1px solid #f1f5f9}.sm{display:flex;justify-content:center;margin-bottom:12px}.sm span{padding:4px 16px;border-radius:999px;font-size:13px;font-weight:600}.box{background:#f8fafc;border-radius:12px;padding:12px 16px;margin-bottom:12px}</style></head><body><div class="card"><div style="text-align:center;margin-bottom:12px"><div style="font-size:18px;font-weight:700;color:#1e293b">'+sanitize(s.storeName)+'</div><div style="font-size:12px;color:#64748b">维修进度 · '+order.orderNo+'</div></div><div class="sm"><span style="'+sm[order.status]+'">'+order.status+'</span></div><div class="box"><div class="info-row"><span style="color:#64748b">客户</span><span>'+order.customerName+'</span></div><div class="info-row"><span style="color:#64748b">设备</span><span>'+(order.deviceType||'-')+' '+(order.deviceModel||'')+'</span></div><div class="info-row"><span style="color:#64748b">故障</span><span>'+sanitize((order.faultDescription||'-').substring(0,50))+'</span></div><div class="info-row"><span style="color:#64748b">师傅</span><span>'+(order.technician||'待指派')+'</span></div><div class="info-row"><span style="color:#64748b">提交</span><span>'+new Date(order.createdAt).toLocaleString('zh-CN')+'</span></div>'+(order.completedAt?'<div class="info-row"><span style="color:#64748b">完成</span><span>'+new Date(order.completedAt).toLocaleString('zh-CN')+'</span></div>':'')+'</div><div style="font-size:13px;font-weight:600;margin-bottom:6px">处理进度</div><div style="padding-left:4px">'+renderTimeline(order.timeline, 10)+'</div><div style="margin-top:12px;padding-top:12px;border-top:1px solid #e2e8f0"><div class="info-row"><span style="color:#64748b">配件费</span><span>¥'+(order.partsCost||0).toFixed(2)+'</span></div><div class="info-row"><span style="color:#64748b">人工费</span><span>¥'+(order.laborFee||0).toFixed(2)+'</span></div><div class="info-row" style="font-weight:700;font-size:15px;border-bottom:none;padding-top:8px"><span>合计</span><span style="color:#2563eb">¥'+(order.totalFee||0).toFixed(2)+'</span></div></div><div style="text-align:center;margin-top:12px"><a href="/track" style="color:#3b82f6;font-size:12px;text-decoration:none">查询其他工单</a></div></div></body></html>');
 });
 
 // ========== 门店管理 ==========

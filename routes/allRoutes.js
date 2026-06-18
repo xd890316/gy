@@ -15,7 +15,7 @@ module.exports = function(app, H) {
 const {
   requireAuth, requirePerm, requireAdmin, requireAnyUser, requireTech,
   readData, saveData, logAction, hasPermission, sanitize, html,
-  renderTimeline, deriveConvKey, encryptMsg, decryptMsg,
+  renderTimeline, renderItems, deriveConvKey, encryptMsg, decryptMsg,
   APP_VERSION, PORT, HTTPS_PORT,
   upload, loginLimiter, tailwindSrc,
   DATA_FILE, POSITIONS, POSITION_MAP, POSITION_PERMS, PUBLIC_DIR

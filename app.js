@@ -934,6 +934,7 @@ function hotReloadRoutes() {
              p.indexOf('/api/backup') !== 0 && p.indexOf('/api/init') !== 0 &&
              p.indexOf('/api/trash') !== 0 &&
              p.indexOf('/api/order/') !== 0 &&
+             p.indexOf('/api/orders/voice-check') !== 0 &&
              p.indexOf('/api/member') !== 0 &&
              p.indexOf('/api/import') !== 0 &&
              p.indexOf('/api/parts/barcode') !== 0 &&

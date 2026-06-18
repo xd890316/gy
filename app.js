@@ -21,7 +21,7 @@ app.post('/login', loginLimiter);
 app.post('/tech-login', loginLimiter);
 const PORT = parseInt(process.env.PORT) || 80;
 const HTTPS_PORT = parseInt(process.env.HTTPS_PORT) || 3443;
-const APP_VERSION = 'V2.0.0';
+const APP_VERSION = 'V2.0.125';
 const SESSION_SECRET = process.env.SESSION_SECRET || ('repair-system-' + crypto.randomBytes(16).toString('hex'));
 const NODE_ENV = process.env.NODE_ENV || 'development';
 
@@ -74,6 +74,7 @@ let __cachedPerms = {};
 // 权限中间件
 function requirePerm(perm) {
   return (req, res, next) => {
+    if (!req.session.user) return res.redirect('/login');
     if (hasPermission(req.session.user, perm)) return next();
     res.status(403).send('无权限访问');
   };
@@ -558,7 +559,7 @@ app.use((req, res, next) => {
 });
 
 function requireAuth(req, res, next) { if (!req.session.user) return res.redirect('/login'); next(); }
-function requireAdmin(req, res, next) { if (!req.session.user || req.session.user.role !== 'admin') return res.status(403).send('权限不足'); next(); }
+function requireAdmin(req, res, next) { if (!req.session.user) return res.redirect('/login'); if (req.session.user.role !== 'admin') return res.status(403).send('权限不足'); next(); }
 function requireTech(req, res, next) { if (!req.session.techUser) return res.redirect('/tech-login'); next(); }
 function requireAnyUser(req, res, next) { if (req.session.user || req.session.techUser) return next(); res.redirect('/login'); }
 

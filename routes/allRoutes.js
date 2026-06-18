@@ -1445,21 +1445,6 @@ app.post('/order/create', requireAuth, upload.array('faultImages', 10), (req, re
   var couponCode = req.body.couponCode || '';
   var couponDiscount = parseFloat(req.body.couponDiscount) || 0;
   var finalFee = Math.max(0, totalFee - couponDiscount);
-  // 如果有优惠券，自动核销
-  if (couponCode && couponDiscount > 0) {
-    try {
-      var couponData = readData();
-      var inputHash = require('crypto').createHash('sha256').update(couponCode.toUpperCase()).digest('hex');
-      var coupon = (couponData.coupons||[]).find(function(c){return (c.codeHash||'') === inputHash});
-      if (coupon && (coupon.useCount||0) < (coupon.maxUses||99999) && (!coupon.expiresAt || new Date(coupon.expiresAt) > new Date())) {
-        coupon.useCount = (coupon.useCount||0) + 1;
-        if (!Array.isArray(coupon.useLog)) coupon.useLog = [];
-        coupon.useLog.push({ usedBy: req.session.user.name, usedAt: new Date().toISOString(), type: 'discount', value: couponDiscount, discount: couponDiscount, orderNo: orderNo });
-        coupon.totalDiscount = (coupon.totalDiscount||0) + couponDiscount;
-        saveData(couponData);
-      }
-    } catch(e) { console.error('[优惠券] 自动核销失败:', e.message); }
-  }
 
   const order = {
     id: Date.now().toString(), orderNo, customerName, customerPhone, deviceType, deviceModel,
@@ -1480,6 +1465,23 @@ app.post('/order/create', requireAuth, upload.array('faultImages', 10), (req, re
     timeline: [{action:'创建工单',operator:req.session.user.name,time:new Date().toISOString()}]
   };
   data.orders.push(order);
+  // 优惠券自动核销（必须在 order 创建之后）
+  if (couponCode && couponDiscount > 0) {
+    try {
+      var couponData = readData();
+      var inputHash = require('crypto').createHash('sha256').update(couponCode.toUpperCase()).digest('hex');
+      var coupon = (couponData.coupons||[]).find(function(c){return (c.codeHash||'') === inputHash});
+      if (coupon && (coupon.useCount||0) < (coupon.maxUses||99999) && (!coupon.expiresAt || new Date(coupon.expiresAt) > new Date())) {
+        coupon.useCount = (coupon.useCount||0) + 1;
+        if (!Array.isArray(coupon.useLog)) coupon.useLog = [];
+        coupon.useLog.push({ usedBy: req.session.user.name, usedAt: new Date().toISOString(), type: 'discount', value: couponDiscount, discount: couponDiscount, orderId: order.id, orderNo: orderNo });
+        coupon.totalDiscount = (coupon.totalDiscount||0) + couponDiscount;
+        // 同步到 data，避免后续 saveData(data) 覆盖
+        data.coupons = couponData.coupons;
+        saveData(data); // 一次性保存所有数据（含订单+优惠券）
+      }
+    } catch(e) { console.error('[优惠券] 自动核销失败:', e.message); }
+  }
   logAction(req.session.user.name, '创建工单', '客户:'+customerName+' 工单号:'+orderNo);
 
   const existing = data.customers.find(c => c.phone === customerPhone);
@@ -7170,7 +7172,8 @@ app.get('/coupons', requirePerm('coupon:*'), (req, res) => {
     var logType = l.log.type === 'free' ? 'free' : 'paid';
     var logVal = l.log.type === 'free' ? l.value+'次免费' : '¥'+(l.log.discount||0).toFixed(0);
     var badge = logType === 'free' ? '<span class="text-blue-600 text-xs">免费</span>' : '<span class="text-amber-600 text-xs">金额</span>';
-    return '<tr class="border-b text-sm hover:bg-slate-50"><td class="px-3 py-2 font-mono text-xs">'+l.code+'<div class="text-xs text-slate-400">'+sanitize(l.name)+'</div></td><td class="px-3 py-2 text-xs">'+typeLabel+'</td><td class="px-3 py-2">'+badge+' '+logVal+'</td><td class="px-3 py-2 text-xs text-slate-500">'+sanitize(l.log.usedBy)+'</td><td class="px-3 py-2 text-xs text-slate-400">'+new Date(l.log.usedAt).toLocaleString("zh-CN")+'</td></tr>';
+    var orderLink = l.log.orderId ? '<a href="/order/'+l.log.orderId+'" class="text-blue-500 text-xs hover:underline ml-1">#'+(l.log.orderNo||'查看')+'</a>' : (l.log.orderNo ? '<span class="text-xs text-slate-400 ml-1">#'+l.log.orderNo+'</span>' : '');
+    return '<tr class="border-b text-sm hover:bg-slate-50"><td class="px-3 py-2 font-mono text-xs">'+l.code+'<div class="text-xs text-slate-400">'+sanitize(l.name)+'</div></td><td class="px-3 py-2 text-xs">'+typeLabel+'</td><td class="px-3 py-2">'+badge+' '+logVal+'</td><td class="px-3 py-2 text-xs text-slate-500">'+sanitize(l.log.usedBy)+orderLink+'</td><td class="px-3 py-2 text-xs text-slate-400">'+new Date(l.log.usedAt).toLocaleString("zh-CN")+'</td></tr>';
   }).join('') || '<tr><td colspan="5" class="text-center py-6 text-slate-400">暂无核销记录</td></tr>';
   var logSection = '<div class="bg-white rounded-xl border overflow-hidden mt-4"><div class="px-4 py-3 border-b bg-slate-50 flex justify-between items-center"><h3 class="text-sm font-semibold">📋 核销明细</h3><span class="text-xs text-slate-400">共 '+logs.length+' 条</span></div><div class="overflow-x-auto"><table class="w-full"><thead><tr class="text-xs text-slate-500"><th class="px-3 py-2 text-left">优惠码</th><th class="px-3 py-2 text-left">类型</th><th class="px-3 py-2 text-left">核销内容</th><th class="px-3 py-2 text-left">操作人</th><th class="px-3 py-2 text-left">时间</th></tr></thead><tbody>'+logRows+'</tbody></table></div></div>';
 
@@ -7200,7 +7203,7 @@ app.get('/coupons', requirePerm('coupon:*'), (req, res) => {
   'toggleCouponType();'+
   'function delCoupon(i){if(!confirm("删除?"))return;fetch("/api/coupon/delete",{method:"POST",headers:{"Content-Type":"application/json","x-csrf-token":getCsrfToken()},body:JSON.stringify({id:i})}).then(function(r){return r.json()}).then(function(d){alert(d.message);location.reload()})}'+
   'function redeemCoupon(){var cd=document.getElementById("redeemCode").value.trim();if(!cd)return alert("输入优惠码");fetch("/api/coupon/validate",{method:"POST",headers:{"Content-Type":"application/json","x-csrf-token":getCsrfToken()},body:JSON.stringify({code:cd})}).then(function(r){return r.json()}).then(function(d){var el=document.getElementById("redeemResult");var ca=document.getElementById("redeemConfirmArea");el.classList.remove("hidden");ca.classList.add("hidden");if(d.valid){var discount=parseFloat(d.discount)||0;document.getElementById("redeemDiscountToUse").value=discount;el.innerHTML="<div class=\'p-3 bg-green-50 border border-green-200 rounded-lg text-sm\'>✅ "+d.message+"</div>";document.getElementById("redeemConfirmMsg").innerHTML=d.message+"<br><span class=\'text-xs text-slate-500\'>确认后将立即使用</span>";document.getElementById("redeemCodeToUse").value=cd;ca.classList.remove("hidden")}else{el.innerHTML="<div class=\'p-3 bg-red-50 border border-red-200 rounded-lg text-sm\'>❌ "+d.message+"</div>"}})}'+
-  'function confirmUse(){var cd=document.getElementById("redeemCodeToUse").value;var disc=parseFloat(document.getElementById("redeemDiscountToUse").value)||0;if(!cd)return;fetch("/api/coupon/use",{method:"POST",headers:{"Content-Type":"application/json","x-csrf-token":getCsrfToken()},body:JSON.stringify({code:cd,discount:disc})}).then(function(r){return r.json()}).then(function(d){alert(d.message);location.reload()})}'+
+  'function confirmUse(){var cd=document.getElementById("redeemCodeToUse").value;var disc=parseFloat(document.getElementById("redeemDiscountToUse").value)||0;if(!cd)return;var orderNo=prompt("关联工单号（选填，留空则仅记录核销）:")||"";fetch("/api/coupon/use",{method:"POST",headers:{"Content-Type":"application/json","x-csrf-token":getCsrfToken()},body:JSON.stringify({code:cd,discount:disc,orderNo:orderNo})}).then(function(r){return r.json()}).then(function(d){alert(d.message);location.reload()})}'+
   '</script>', req.session.user));
 });
 
@@ -7265,7 +7268,7 @@ app.post('/api/coupon/use', requireAuth, (req, res) => {
   var discountAmount = parseFloat(req.body.discount) || 0;
   var logType = coupon.type === 'count' ? 'free' : 'discount';
   var logValue = coupon.type === 'count' ? (coupon.value||1) : discountAmount;
-  coupon.useLog.push({ usedBy: req.session.user.name, usedAt: new Date().toISOString(), type: logType, value: logValue, discount: discountAmount });
+  coupon.useLog.push({ usedBy: req.session.user.name, usedAt: new Date().toISOString(), type: logType, value: logValue, discount: discountAmount, orderNo: req.body.orderNo||'' });
   // 累计优惠总金额
   coupon.totalDiscount = (coupon.totalDiscount||0) + discountAmount;
   coupon.freeServiceCount = (coupon.freeServiceCount||0) + (coupon.type === 'count' ? 1 : 0);

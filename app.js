@@ -859,10 +859,13 @@ const allRoutesH = {
   requireAuth: requireAuth, requirePerm: requirePerm, requireAdmin: requireAdmin,
   requireAnyUser: requireAnyUser, requireTech: requireTech,
   readData: readData, saveData: saveData, logAction: logAction, hasPermission: hasPermission, sanitize: sanitize,
+  renderTimeline: renderTimeline, deriveConvKey: deriveConvKey, encryptMsg: encryptMsg, decryptMsg: decryptMsg,
   html: html,
   APP_VERSION: APP_VERSION, PORT: PORT, HTTPS_PORT: HTTPS_PORT,
   upload: upload, loginLimiter: loginLimiter,
-  tailwindSrc: tailwindSrc
+  tailwindSrc: tailwindSrc,
+  DATA_FILE: DATA_FILE, POSITIONS: POSITIONS, POSITION_MAP: POSITION_MAP,
+  POSITION_PERMS: POSITION_PERMS, PUBLIC_DIR: PUBLIC_DIR
 };
 try { require('./routes/allRoutes')(app, allRoutesH); }
 catch(e) { console.error('[路由模块] 加载失败:', e.message, e.stack); }

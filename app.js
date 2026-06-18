@@ -708,6 +708,7 @@ function html(title, content, user) {
       ${hasPermission(user,'report:view') ? '<a href="/reports" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #22c55e\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(34,197,94,.2);color:#4ade80"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg></span><span>数据报表</span></a>' : ''}
       ${hasPermission(user,'finance:view') ? '<a href="/finance" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #059669\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(5,150,105,.2);color:#34d399"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg></span><span>财务对账</span></a>' : ''}
       ${hasPermission(user,'report:view') ? '<a href="/store-performance" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #8b5cf6\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(139,92,246,.2);color:#a78bfa"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg></span><span>门店绩效</span></a>' : ''}
+      ${req.session.user.role === 'admin' ? '<a href="/trash" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #ef4444\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(239,68,68,.2);color:#f87171"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg></span><span>回收站</span></a>' : ''}
       </div>
       </div>
       ` : ''}
@@ -854,6 +855,24 @@ function switchStore(id){
 }
 
 
+// ========== 废纸篓（所有删除先入回收站） ==========
+function moveToTrash(type, item, user, extra) {
+  if (!item) return null;
+  const data = readData();
+  if (!data.trash) data.trash = [];
+  const entry = {
+    id: 'trash_' + Date.now() + '_' + Math.random().toString(36).slice(2,6),
+    type: type,
+    data: JSON.parse(JSON.stringify(item)),
+    deletedBy: (user && user.name) || '系统',
+    deletedAt: new Date().toISOString(),
+    note: extra || ''
+  };
+  data.trash.push(entry);
+  saveData(data);
+  return entry;
+}
+
 // ========== 所有路由模块（支持热更新） ==========
 const allRoutesH = {
   requireAuth: requireAuth, requirePerm: requirePerm, requireAdmin: requireAdmin,
@@ -865,7 +884,8 @@ const allRoutesH = {
   upload: upload, loginLimiter: loginLimiter,
   tailwindSrc: tailwindSrc,
   DATA_FILE: DATA_FILE, POSITIONS: POSITIONS, POSITION_MAP: POSITION_MAP,
-  POSITION_PERMS: POSITION_PERMS, PUBLIC_DIR: PUBLIC_DIR
+  POSITION_PERMS: POSITION_PERMS, PUBLIC_DIR: PUBLIC_DIR,
+  moveToTrash: moveToTrash
 };
 try { require('./routes/allRoutes')(app, allRoutesH); }
 catch(e) { console.error('[路由模块] 加载失败:', e.message, e.stack); }
@@ -894,7 +914,9 @@ function hotReloadRoutes() {
              p.indexOf('/users') !== 0 && p.indexOf('/positions') !== 0 && p.indexOf('/logs') !== 0 &&
              p.indexOf('/reports') !== 0 && p.indexOf('/finance') !== 0 &&
              p.indexOf('/settings') !== 0 &&
+             p.indexOf('/trash') !== 0 &&
              p.indexOf('/api/backup') !== 0 && p.indexOf('/api/init') !== 0 &&
+             p.indexOf('/api/trash') !== 0 &&
              p.indexOf('/api/wechat') !== 0;
     });
   }

@@ -18,7 +18,8 @@ const {
   renderTimeline, renderItems, deriveConvKey, encryptMsg, decryptMsg,
   APP_VERSION, PORT, HTTPS_PORT,
   upload, loginLimiter, tailwindSrc,
-  DATA_FILE, POSITIONS, POSITION_MAP, POSITION_PERMS, PUBLIC_DIR
+  DATA_FILE, POSITIONS, POSITION_MAP, POSITION_PERMS, PUBLIC_DIR,
+  moveToTrash
 } = H;
 
 const APP_DIR = path.join(__dirname, '..');
@@ -2064,6 +2065,7 @@ app.get('/delivery/:id/delete', requireAuth, (req, res) => {
     if (!data.deliveries) data.deliveries = [];
     const before = data.deliveries.length;
     const delOrder = data.deliveries.find(o => o.id === req.params.id);
+      if (delOrder) moveToTrash("delivery", delOrder, req.session.user);
     data.deliveries = data.deliveries.filter(o => o.id !== req.params.id);
     if (data.deliveries.length < before) {
       // 删除送货单时同步更新客户统计
@@ -2372,10 +2374,9 @@ app.get('/order/:id/remove-part/:idx', requirePerm('order:edit'), (req, res) => 
 
 app.get('/order/:id/delete', requirePerm('order:*'), (req, res) => {
   const data = readData();
-  // 也检查送货单
   const delOrder = data.orders.find(o => o.id === req.params.id) || (data.deliveries||[]).find(o => o.id === req.params.id);
-  // 删除工单时同步更新客户统计（工单数减1，消费额减去该工单金额）
   if (delOrder) {
+    moveToTrash('order', delOrder, req.session.user, '订单号:'+(delOrder.orderNo||''));
     const cust = data.customers.find(c => c.phone === delOrder.customerPhone);
     if (cust) {
       cust.orderCount = Math.max(0, (cust.orderCount||0) - 1);
@@ -2385,7 +2386,7 @@ app.get('/order/:id/delete', requirePerm('order:*'), (req, res) => {
   data.orders = data.orders.filter(o => o.id !== req.params.id);
   data.deliveries = (data.deliveries||[]).filter(o => o.id !== req.params.id);
   saveData(data);
-  if (delOrder) logAction(req.session.user.name, '删除工单', '客户:'+(delOrder.customerName||'')+' 工单号:'+(delOrder.orderNo||''));
+  if (delOrder) logAction(req.session.user.name, '删除工单(回收站)', '客户:'+(delOrder.customerName||'')+' 工单号:'+(delOrder.orderNo||''));
   res.redirect('/orders');
 });
 
@@ -2749,6 +2750,7 @@ app.post('/technician/add', requirePerm('user:view'), (req, res) => {
 app.get('/technician/:id/delete', requirePerm('user:view'), (req, res) => {
   const data = readData();
   const delTech = data.technicians.find(t => t.id === req.params.id);
+    if (delTech) moveToTrash("technician", delTech, req.session.user);
   if (!delTech) return res.redirect('/technicians');
   data.technicians = data.technicians.filter(t => t.id !== req.params.id);
   saveData(data);
@@ -3174,6 +3176,7 @@ app.post('/user/change-password', requireAuth, (req, res) => {
 app.get('/user/:id/delete', requireAdmin, (req, res) => {
   const data = readData();
   const delUser = data.users.find(u => u.id === req.params.id);
+    if (delUser) moveToTrash("user", delUser, req.session.user);
   if (!delUser) return res.redirect('/users');
   data.users = data.users.filter(u => u.id !== req.params.id);
   saveData(data);
@@ -5354,6 +5357,7 @@ app.post('/supplier/add', requirePerm('purchase:*'), (req, res) => {
 app.get('/supplier/:id/delete', requirePerm('purchase:*'), (req, res) => {
   const data = readData();
   const s = (data.suppliers||[]).find(x => x.id === req.params.id);
+    if (s) moveToTrash("supplier", s, req.session.user);
   data.suppliers = (data.suppliers||[]).filter(x => x.id !== req.params.id);
   saveData(data);
   if (s) logAction(req.session.user.name, '删除供应商', s.name);
@@ -6673,18 +6677,102 @@ app.post('/api/batch-delete', requirePerm('order:*'), (req, res) => {
   const { ids } = req.body;
   const before = data.orders.length;
   const removed = data.orders.filter(o => (ids||[]).includes(o.id));
-  data.orders = data.orders.filter(o => !(ids||[]).includes(o.id));
-  // 批量删除时同步更新客户统计
   removed.forEach(function(o){
+    moveToTrash('order', o, req.session.user, '批量删除');
     const cust = data.customers.find(c => c.phone === o.customerPhone);
     if (cust) {
       cust.orderCount = Math.max(0, (cust.orderCount||0) - 1);
       if (o.totalFee) cust.totalSpent = Math.max(0, (cust.totalSpent||0) - (o.totalFee||0));
     }
   });
+  data.orders = data.orders.filter(o => !(ids||[]).includes(o.id));
   saveData(data);
-  logAction(req.session.user.name, '批量删除', (before-data.orders.length)+'个工单');
-  res.json({message:'已删除 '+(before - data.orders.length)+' 个工单'});
+  logAction(req.session.user.name, '批量删除(回收站)', (before-data.orders.length)+'个工单');
+  res.json({message:'已移至回收站 '+(before - data.orders.length)+' 个工单'});
+});
+
+// ========== 回收站 ==========
+app.get('/trash', requireAdmin, (req, res) => {
+  const data = readData();
+  const trash = data.trash || [];
+  const types = req.query.type;
+  const filtered = types ? trash.filter(t => t.type === types) : trash;
+  const typeOptions = [...new Set(trash.map(t => t.type))];
+  const rows = filtered.sort((a,b) => new Date(b.deletedAt) - new Date(a.deletedAt)).map(t => {
+    const info = t.data.orderNo || t.data.name || t.data.customerName || t.data.deviceType || t.id;
+    return `<tr class="border-b hover:bg-slate-50"><td class="px-4 py-3"><span class="badge bg-slate-100 text-slate-700 text-xs">${t.type}</span></td>
+      <td class="px-4 py-3 text-sm">${sanitize(String(info).slice(0,40))}</td>
+      <td class="px-4 py-3 text-xs text-slate-500">${t.deletedBy}</td>
+      <td class="px-4 py-3 text-xs text-slate-500">${new Date(t.deletedAt).toLocaleString('zh-CN')}</td>
+      <td class="px-4 py-3 flex gap-1">
+        <button onclick="restoreTrash('${t.id}')" class="text-xs px-2 py-1 bg-green-100 text-green-700 rounded hover:bg-green-200">恢复</button>
+        <button onclick="purgeTrash('${t.id}')" class="text-xs px-2 py-1 bg-red-100 text-red-700 rounded hover:bg-red-200">彻底删除</button>
+      </td></tr>`;
+  }).join('');
+  const typeFilter = `<select onchange="if(this.value)location.href='/trash?type='+this.value;else location.href='/trash'" class="border rounded-lg px-3 py-2 text-sm"><option value="">全部类型</option>${typeOptions.map(t => '<option value="'+t+'" '+(t===types?'selected':'')+'>'+t+'</option>').join('')}</select>`;
+  res.send(html('回收站', `
+  <div class="max-w-6xl mx-auto">
+    <div class="flex items-center justify-between mb-6">
+      <div><h1 class="page-title">回收站</h1><p class="page-sub text-slate-500">共 ${trash.length} 项，仅管理员可操作</p></div>
+      <div class="flex gap-2 items-center">
+        ${typeFilter}
+        <button onclick="if(confirm('确认清空回收站？不可恢复！'))fetch('/api/trash/purge-all',{method:'POST'}).then(r=>r.json()).then(d=>{alert(d.message);location.reload()})" class="px-4 py-2 bg-red-600 text-white rounded-lg text-sm hover:bg-red-500">清空回收站</button>
+      </div>
+    </div>
+    ${rows ? '<div class="bg-white rounded-xl border overflow-hidden"><table class="w-full"><thead><tr class="bg-slate-50 text-xs text-slate-500 uppercase tracking-wider"><th class="px-4 py-3 text-left">类型</th><th class="px-4 py-3 text-left">内容</th><th class="px-4 py-3 text-left">删除者</th><th class="px-4 py-3 text-left">删除时间</th><th class="px-4 py-3 text-left">操作</th></tr></thead><tbody>'+rows+'</tbody></table></div>' : '<div class="text-center py-20 text-slate-400"><p class="text-6xl mb-4">🗑️</p><p>回收站是空的</p></div>'}
+  </div>
+  <script>
+  function restoreTrash(id){if(!confirm('确认恢复此项？'))return;fetch('/api/trash/restore',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:id})}).then(r=>r.json()).then(d=>{alert(d.message);location.reload()})}
+  function purgeTrash(id){if(!confirm('确认永久删除？不可恢复！'))return;fetch('/api/trash/purge',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:id})}).then(r=>r.json()).then(d=>{alert(d.message);location.reload()})}
+  </script>`, req.session.user));
+});
+
+// 恢复
+app.post('/api/trash/restore', requireAdmin, (req, res) => {
+  const data = readData();
+  if (!data.trash) return res.json({message:'回收站为空'});
+  const idx = data.trash.findIndex(t => t.id === req.body.id);
+  if (idx < 0) return res.json({message:'未找到该项'});
+  const entry = data.trash[idx];
+  const item = entry.data;
+  // 根据类型恢复到对应数组
+  const typeMap = { 'order':'orders', 'delivery':'deliveries', 'technician':'technicians',
+    'part':'parts', 'customer':'customers', 'supplier':'suppliers', 'user':'users',
+    'bulletin':'bulletins', 'quotation':'quotations', 'purchase':'purchases',
+    'store':'stores', 'transfer':'transfers', 'knowledge':'knowledge', 'message':'messages' };
+  const key = typeMap[entry.type];
+  if (key && data[key]) {
+    // 避免重复
+    if (!data[key].find(i => i.id === item.id)) data[key].push(item);
+  } else {
+    return res.json({message:'未知类型: '+entry.type});
+  }
+  data.trash.splice(idx, 1);
+  saveData(data);
+  logAction(req.session.user.name, '恢复', entry.type+' '+entry.id);
+  res.json({message:'已恢复'});
+});
+
+// 彻底删除单项
+app.post('/api/trash/purge', requireAdmin, (req, res) => {
+  const data = readData();
+  if (!data.trash) return res.json({message:'回收站为空'});
+  const idx = data.trash.findIndex(t => t.id === req.body.id);
+  if (idx < 0) return res.json({message:'未找到该项'});
+  const entry = data.trash.splice(idx, 1)[0];
+  saveData(data);
+  logAction(req.session.user.name, '永久删除', entry.type+' '+entry.id);
+  res.json({message:'已永久删除'});
+});
+
+// 清空回收站
+app.post('/api/trash/purge-all', requireAdmin, (req, res) => {
+  const data = readData();
+  const count = (data.trash||[]).length;
+  data.trash = [];
+  saveData(data);
+  logAction(req.session.user.name, '清空回收站', count+' 项');
+  res.json({message:'已清空 '+count+' 项'});
 });
 
 app.get('/api/report-data', requireAuth, (req, res) => {

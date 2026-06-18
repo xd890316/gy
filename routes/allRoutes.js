@@ -15,8 +15,10 @@ module.exports = function(app, H) {
 const {
   requireAuth, requirePerm, requireAdmin, requireAnyUser, requireTech,
   readData, saveData, logAction, hasPermission, sanitize, html,
+  renderTimeline, deriveConvKey, encryptMsg, decryptMsg,
   APP_VERSION, PORT, HTTPS_PORT,
-  upload, loginLimiter, tailwindSrc
+  upload, loginLimiter, tailwindSrc,
+  DATA_FILE, POSITIONS, POSITION_MAP, POSITION_PERMS, PUBLIC_DIR
 } = H;
 
 const APP_DIR = path.join(__dirname, '..');
@@ -5517,7 +5519,7 @@ app.get('/stores', requireAuth, (req, res) => {
         <h2 class="text-lg font-bold mb-4" id="modalTitle">新增门店</h2>
         <form method="POST" action="/api/store/save" class="space-y-4">
           <input type="hidden" name="id" id="storeId" value="">
-          <input type="hidden" name="_csrf" value="${__requestCsrfToken||''}">
+          <input type="hidden" name="_csrf" value="${req.session.csrfToken||''}">
           <div><label class="block text-sm font-medium mb-1">门店名称 *</label><input type="text" name="name" id="storeName" required class="w-full border rounded-lg px-3 py-2 text-sm"></div>
           <div><label class="block text-sm font-medium mb-1">地址</label><input type="text" name="address" id="storeAddr" class="w-full border rounded-lg px-3 py-2 text-sm"></div>
           <div class="grid grid-cols-2 gap-3"><div><label class="block text-sm font-medium mb-1">电话</label><input type="text" name="phone" id="storePhone" class="w-full border rounded-lg px-3 py-2 text-sm"></div><div><label class="block text-sm font-medium mb-1">负责人</label><input type="text" name="manager" id="storeManager" class="w-full border rounded-lg px-3 py-2 text-sm"></div></div>
@@ -5694,7 +5696,7 @@ app.get('/store/:id', requireAuth, (req, res) => {
         <h2 class="text-lg font-bold mb-4">编辑门店</h2>
         <form method="POST" action="/api/store/save" class="space-y-4">
           <input type="hidden" name="id" id="storeId" value="${store.id}">
-          <input type="hidden" name="_csrf" value="${__requestCsrfToken||''}">
+          <input type="hidden" name="_csrf" value="${req.session.csrfToken||''}">
           <div><label class="block text-sm font-medium mb-1">门店名称 *</label><input type="text" name="name" id="storeName" required class="w-full border rounded-lg px-3 py-2 text-sm"></div>
           <div><label class="block text-sm font-medium mb-1">地址</label><input type="text" name="address" id="storeAddr" class="w-full border rounded-lg px-3 py-2 text-sm"></div>
           <div class="grid grid-cols-2 gap-3"><div><label class="block text-sm font-medium mb-1">电话</label><input type="text" name="phone" id="storePhone" class="w-full border rounded-lg px-3 py-2 text-sm"></div><div><label class="block text-sm font-medium mb-1">负责人</label><input type="text" name="manager" id="storeManager" class="w-full border rounded-lg px-3 py-2 text-sm"></div></div>

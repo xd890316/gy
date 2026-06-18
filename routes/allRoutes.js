@@ -6817,6 +6817,104 @@ app.post('/api/trash/purge-all', requireAdmin, (req, res) => {
   res.json({message:'已清空 '+count+' 项'});
 });
 
+// ========== 会员管理 ==========
+app.get('/members', requireAuth, (req, res) => {
+  const data = readData();
+  const custs = data.customers || [];
+  const lv = data.settings.memberLevels || { bronze: 0, silver: 500, gold: 2000, diamond: 5000 };
+  const ln = { bronze: '普通会员', silver: '银卡会员', gold: '金卡会员', diamond: '钻石会员' };
+  function gl(s) { if(s>=lv.diamond)return 'diamond'; if(s>=lv.gold)return 'gold'; if(s>=lv.silver)return 'silver'; return 'bronze'; }
+  var rows = custs.sort((a,b)=>(b.totalSpent||0)-(a.totalSpent||0)).map(c=>{
+    var l=gl(c.totalSpent||0), nx=l==='bronze'?'silver':l==='silver'?'gold':l==='gold'?'diamond':'';
+    var nt=nx?lv[nx]:0, p=nt?Math.min(100,Math.round(c.totalSpent/nt*100)):100;
+    var lc={bronze:'#cd7f32',silver:'#909090',gold:'#d4a017',diamond:'#4a90d9'};
+    return '<tr class="border-b hover:bg-slate-50"><td class="px-4 py-3"><div class="font-medium">'+sanitize(c.name)+'</div><div class="text-xs text-slate-400">'+sanitize(c.phone)+'</div></td><td class="px-4 py-3"><span class="font-semibold text-sm" style="color:'+lc[l]+'">'+ln[l]+'</span></td><td class="px-4 py-3 text-sm font-mono">'+(c.points||0)+'</td><td class="px-4 py-3 text-sm font-mono">¥'+(c.totalSpent||0).toFixed(0)+'</td><td class="px-4 py-3">'+(nx?'<div class="w-24 bg-slate-100 rounded-full h-1.5"><div class="bg-blue-500 h-1.5 rounded-full" style="width:'+p+'%"></div></div><span class="text-xs text-slate-400">差¥'+((nt||0)-(c.totalSpent||0)).toFixed(0)+'升'+ln[nx]+'</span>':'<span class="text-green-600 text-xs">已达最高</span>')+'</td><td class="px-4 py-3 text-xs">'+(c.orderCount||0)+'单</td><td class="px-4 py-3"><button onclick="showMem('+JSON.stringify(c.id)+')" class="text-blue-600 text-xs hover:underline">详情</button></td></tr>';
+  }).join('')||'<tr><td colspan="7" class="text-center py-10 text-slate-400">暂无客户数据</td></tr>';
+  var tt=custs.length, tp=custs.reduce((s,x)=>s+(x.points||0),0);
+  var ts=custs.reduce((s,x)=>s+(x.totalSpent||0),0);
+  res.send(html('会员中心','<div class="max-w-7xl mx-auto"><div class="grid grid-cols-4 gap-4 mb-6"><div class="bg-white rounded-xl border p-4"><p class="text-xs text-slate-500">总会员</p><p class="text-2xl font-bold mt-1">'+tt+'</p></div><div class="bg-white rounded-xl border p-4"><p class="text-xs text-slate-500">总积分</p><p class="text-2xl font-bold mt-1 text-amber-600">'+tp+'</p></div><div class="bg-white rounded-xl border p-4"><p class="text-xs text-slate-500">消费总额</p><p class="text-2xl font-bold mt-1 text-green-600">¥'+ts.toFixed(0)+'</p></div><div class="bg-white rounded-xl border p-4"><p class="text-xs text-slate-500">平均消费</p><p class="text-2xl font-bold mt-1 text-blue-600">¥'+(tt?(ts/tt).toFixed(0):'0')+'</p></div></div><div class="bg-white rounded-xl border overflow-hidden"><table class="w-full"><thead><tr class="bg-slate-50 text-xs text-slate-500 uppercase tracking-wider"><th class="px-4 py-3 text-left">客户</th><th class="px-4 py-3 text-left">等级</th><th class="px-4 py-3 text-left">积分</th><th class="px-4 py-3 text-left">累计消费</th><th class="px-4 py-3 text-left">升级进度</th><th class="px-4 py-3 text-left">工单</th><th class="px-4 py-3 text-left">操作</th></tr></thead><tbody>'+(rows||'<tr><td colspan="7" class="text-center py-10 text-slate-400">暂无客户数据</td></tr>')+'</tbody></table></div></div><script>function showMem(i){fetch("/api/member/"+i).then(function(r){return r.json()}).then(function(d){if(d.error)return alert(d.error);var p=(d.pointsHistory||[]).map(function(x){var cn=x.points>0?"text-green-600":"text-red-600";return"<div class=\\"flex justify-between text-sm py-1 border-b\\"><span>"+x.action+"</span><span class=\\""+cn+" font-mono\\">"+(x.points>0?"+":"")+x.points+"</span><span class=\\"text-xs text-slate-400\\">"+new Date(x.time).toLocaleString("zh-CN")+"</span></div>"}).join("");if(!p)p="<div class=\\"text-slate-400 text-sm text-center py-4\\">暂无记录</div>";showModal("积分明细",p)})}</script>', req.session.user));
+});
+app.get('/api/member/:id', requireAuth, (req, res) => {
+  const data = readData();
+  const c = (data.customers||[]).find(x => x.id === req.params.id);
+  if (!c) return res.json({error:'客户不存在'});
+  const lv = data.settings.memberLevels || { bronze: 0, silver: 500, gold: 2000, diamond: 5000 };
+  var level = 'bronze';
+  if ((c.totalSpent||0) >= lv.diamond) level = 'diamond';
+  else if ((c.totalSpent||0) >= lv.gold) level = 'gold';
+  else if ((c.totalSpent||0) >= lv.silver) level = 'silver';
+  res.json({ id: c.id, name: c.name, phone: c.phone, points: c.points||0, totalSpent: c.totalSpent||0,
+    level: {bronze:'普通会员',silver:'银卡会员',gold:'金卡会员',diamond:'钻石会员'}[level], pointsHistory: c.pointsHistory||[] });
+});
+
+// ========== 报表数据 API ==========
+
+
+// ========== 数据批量导入 ==========
+app.get('/import', requireAdmin, (req, res) => {
+  res.send(html('数据导入', '<div class="max-w-3xl mx-auto"><div class="bg-white rounded-xl border p-6 mb-6"><h2 class="font-semibold mb-4">批量导入客户</h2><form method="POST" action="/api/import/customers" enctype="multipart/form-data" class="space-y-4"><div><label class="block text-sm mb-1">选择 CSV 文件</label><input type="file" name="file" accept=".csv" required class="w-full border rounded-lg px-3 py-2 text-sm"></div><div class="text-xs text-slate-400">CSV格式: 姓名,电话,地址(可选),备注(可选)</div><button type="submit" class="px-5 py-2 bg-blue-600 text-white rounded-lg text-sm">导入</button></form></div><div class="bg-white rounded-xl border p-6"><h2 class="font-semibold mb-4">批量导入配件</h2><form method="POST" action="/api/import/parts" enctype="multipart/form-data" class="space-y-4"><div><label class="block text-sm mb-1">选择 CSV 文件</label><input type="file" name="file" accept=".csv" required class="w-full border rounded-lg px-3 py-2 text-sm"></div><div class="text-xs text-slate-400">CSV格式: 名称,品牌,规格,单价,库存,分类(可选)</div><button type="submit" class="px-5 py-2 bg-blue-600 text-white rounded-lg text-sm">导入</button></form></div></div>', req.session.user));
+});
+
+// ========== 配件条码打印页 ==========
+app.get('/parts/barcode', requirePerm('part:*'), (req, res) => {
+  const data = readData();
+  var rows = (data.parts||[]).map(function(p){
+    return '<tr class="border-b text-sm"><td class="px-3 py-2">'+p.name+'</td><td class="px-3 py-2 text-slate-500">'+(p.brand||'-')+'</td><td class="px-3 py-2 text-slate-500">'+(p.spec||'-')+'</td><td class="px-3 py-2 font-mono">¥'+(p.unitPrice||0).toFixed(2)+'</td><td class="px-3 py-2">'+(p.quantity||0)+'</td><td class="px-3 py-2"><label><input type="checkbox" class="barcode-chk" value="'+p.id+'"> 选中</label></td></tr>';
+  }).join('');
+  res.send(html('条码打印','<div class="max-w-6xl mx-auto"><div class="bg-white rounded-xl border p-4 mb-4"><div class="flex gap-3 items-center"><button onclick="printBarcodes()" class="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm hover:bg-blue-500">打印选中条码</button><span class="text-xs text-slate-400">或勾选需要打印条码的配件</span></div></div><div class="bg-white rounded-xl border overflow-hidden"><table class="w-full"><thead><tr class="bg-slate-50 text-xs text-slate-500"><th class="px-3 py-2 text-left">名称</th><th class="px-3 py-2 text-left">品牌</th><th class="px-3 py-2 text-left">规格</th><th class="px-3 py-2 text-left">单价</th><th class="px-3 py-2 text-left">库存</th><th class="px-3 py-2 text-left">打印</th></tr></thead><tbody>'+(rows||'<tr><td colspan="6" class="text-center py-8 text-slate-400">暂无配件</td></tr>')+'</tbody></table></div></div><script>function printBarcodes(){var ids=Array.from(document.querySelectorAll(".barcode-chk:checked")).map(function(c){return c.value});if(!ids.length){alert("请先勾选要打印的配件");return}window.open("/api/parts/barcode-print?ids="+ids.join(","),"_blank")}</script>', req.session.user));
+});
+
+// 条码打印页面（纯标签）
+app.get('/api/parts/barcode-print', requirePerm('part:*'), function(req, res) {
+  const data = readData();
+  var ids = (req.query.ids||'').split(',').filter(Boolean);
+  var parts = (data.parts||[]).filter(function(p){return ids.includes(p.id)});
+  if (!parts.length) return res.send('请选择配件');
+  var cards = parts.map(function(p){
+    var label = (p.brand||'') + ' ' + p.name + ' ' + (p.spec||'');
+    return '<div style="width:60mm;height:30mm;border:1px solid #ccc;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:4px;page-break-after:always;font-size:10px"><div style="font-weight:600;font-size:12px;text-align:center">'+label.trim()+'</div><div style="display:flex;gap:4px;margin-top:4px"><svg height="24" width="24"><rect x="0" y="0" width="24" height="24" fill="#000"/></svg></div><div style="font-family:monospace;font-size:9px;margin-top:2px;letter-spacing:1px">'+p.id.slice(-8)+'</div><div style="font-size:9px;color:#666">¥'+(p.unitPrice||0).toFixed(2)+'</div></div>';
+  }).join('');
+  res.send('<!DOCTYPE html><html><head><meta charset="UTF-8"><style>@page{margin:2mm;size:60mm 30mm}body{display:flex;flex-wrap:wrap;padding:2mm}*{box-sizing:border-box}</style></head><body onload="window.print()">'+cards+'</body></html>');
+});
+
+// 批量导入API
+app.post('/api/import/customers', requireAdmin, upload.single('file'), function(req, res) {
+  if (!req.file) return res.send('<script>alert("请选择文件");history.back()</script>');
+  var data = readData();
+  var content = fs.readFileSync(req.file.path, 'utf-8');
+  var lines = content.split(String.fromCharCode(10)).filter(Boolean);
+  var added = 0, skipped = 0;
+  lines.forEach(function(line) {
+    var cols = line.split(',').map(function(s){return s.trim().replace(/^"|"$/g,'')});
+    if (cols.length < 2 || !cols[0] || !cols[1]) { skipped++; return; }
+    var exists = data.customers.find(function(c){return c.phone === cols[1]});
+    if (exists) { skipped++; return; }
+    data.customers.push({ id: Date.now().toString()+Math.random().toString(36).slice(2,6), name: cols[0], phone: cols[1], address: cols[2]||'', notes: cols[3]||'', totalSpent: 0, orderCount: 0, createdAt: new Date().toISOString() });
+    added++;
+  });
+  saveData(data);
+  try { fs.unlinkSync(req.file.path); } catch(e) {}
+  res.send('<script>alert("导入完成: 新增 '+added+' 条, 跳过 '+skipped+' 条");location.href="/customers"</script>');
+});
+
+app.post('/api/import/parts', requireAdmin, upload.single('file'), function(req, res) {
+  if (!req.file) return res.send('<script>alert("请选择文件");history.back()</script>');
+  var data = readData();
+  var content = fs.readFileSync(req.file.path, 'utf-8');
+  var lines = content.split(String.fromCharCode(10)).filter(Boolean);
+  var added = 0, skipped = 0;
+  lines.forEach(function(line) {
+    var cols = line.split(',').map(function(s){return s.trim().replace(/^"|"$/g,'')});
+    if (cols.length < 2 || !cols[0]) { skipped++; return; }
+    data.parts.push({ id: Date.now().toString()+Math.random().toString(36).slice(2,6), name: cols[0], brand: cols[1]||'', spec: cols[2]||'', unitPrice: parseFloat(cols[3])||0, quantity: parseInt(cols[4])||0, category: cols[5]||'', createdAt: new Date().toISOString() });
+    added++;
+  });
+  saveData(data);
+  try { fs.unlinkSync(req.file.path); } catch(e) {}
+  res.send('<script>alert("导入完成: 新增 '+added+' 条, 跳过 '+skipped+' 条");location.href="/parts"</script>');
+});
+
+
 app.get('/api/report-data', requireAuth, (req, res) => {
   const data = readData();
   const orders = data.orders.filter(o => (o.orderType||'repair') !== 'delivery');

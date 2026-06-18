@@ -1891,6 +1891,31 @@ app.post('/order/:id/update', requireAuth, (req, res) => {
     order.timeline.push({action:'添加备注: '+notes.substring(0,30)+(notes.length>30?'...':''),operator:req.session.user.name,time:new Date().toISOString()});
   }
   order.updatedAt = new Date().toISOString();
+  // ===== 会员积分：工单完成自动累积 =====
+  if (status === '已完成' && order.status !== '已完成') {
+    var pointsRate = data.settings.pointsRate || 1;
+    var pts = Math.floor((order.totalFee||0) / pointsRate);
+    if (pts > 0) {
+      var cust = data.customers.find(function(c){return c.phone === order.customerPhone});
+      if (cust) {
+        if (!cust.points) cust.points = 0;
+        if (!cust.pointsHistory) cust.pointsHistory = [];
+        cust.points += pts;
+        cust.pointsHistory.push({action: '工单完成: #'+order.orderNo, points: pts, time: new Date().toISOString()});
+        var lv = data.settings.memberLevels || {bronze:0,silver:500,gold:2000,diamond:5000};
+        var beforeSpent = (cust.totalSpent||0) - (order.totalFee||0);
+        var oldL = beforeSpent >= lv.diamond ? 'diamond' : beforeSpent >= lv.gold ? 'gold' : beforeSpent >= lv.silver ? 'silver' : 'bronze';
+        var afterSpent = cust.totalSpent||0;
+        var newL = afterSpent >= lv.diamond ? 'diamond' : afterSpent >= lv.gold ? 'gold' : afterSpent >= lv.silver ? 'silver' : 'bronze';
+        if (newL !== oldL) {
+          var lN = {bronze:'普通会员',silver:'银卡会员',gold:'金卡会员',diamond:'钻石会员'};
+          cust.pointsHistory.push({action: '升级为 '+lN[newL], points: 0, time: new Date().toISOString()});
+          logAction(req.session.user.name, '会员升级', order.customerName+' → '+lN[newL]);
+        }
+        logAction(req.session.user.name, '会员积分', order.orderNo+' +'+pts+'积分');
+      }
+    }
+  }
   saveData(data);
   logAction(req.session.user.name, '更新工单状态', '工单号:'+order.orderNo+' → '+status);
   res.redirect('/order/'+order.id);
@@ -3457,6 +3482,10 @@ app.get('/settings', requireAdmin, (req, res) => {
           <div><label class="block text-sm font-medium mb-1">联系电话</label><input type="text" name="storePhone" value="${s.storePhone}" class="w-full border rounded-lg px-3 py-2 text-sm"></div>
           <div class="col-span-2"><label class="block text-sm font-medium mb-1">地址</label><input type="text" name="storeAddress" value="${s.storeAddress}" class="w-full border rounded-lg px-3 py-2 text-sm"></div>
           <div><label class="block text-sm font-medium mb-1">SLA 阈值(小时)</label><input type="number" name="slaHours" value="${s.slaHours||24}" class="w-full border rounded-lg px-3 py-2 text-sm"></div>
+          <div><label class="block text-sm font-medium mb-1">积分比例(¥/积分)</label><input type="number" name="pointsRate" value="${s.pointsRate||1}" min="1" class="w-full border rounded-lg px-3 py-2 text-sm"><p class="text-xs text-slate-400 mt-1">每消费多少元获得1积分，默认1元=1积分</p></div>
+          <div><label class="block text-sm font-medium mb-1">银卡门槛(累计消费¥)</label><input type="number" name="mlSilver" value="${(s.memberLevels&&s.memberLevels.silver)||500}" min="0" class="w-full border rounded-lg px-3 py-2 text-sm"></div>
+          <div><label class="block text-sm font-medium mb-1">金卡门槛(累计消费¥)</label><input type="number" name="mlGold" value="${(s.memberLevels&&s.memberLevels.gold)||2000}" min="0" class="w-full border rounded-lg px-3 py-2 text-sm"></div>
+          <div><label class="block text-sm font-medium mb-1">钻石卡门槛(累计消费¥)</label><input type="number" name="mlDiamond" value="${(s.memberLevels&&s.memberLevels.diamond)||5000}" min="0" class="w-full border rounded-lg px-3 py-2 text-sm"></div>
           <div><label class="block text-sm font-medium mb-1">默认保修期(天)</label><input type="number" name="warrantyMonths" value="${s.warrantyMonths||365}" min="0" class="w-full border rounded-lg px-3 py-2 text-sm"><p class="text-xs text-slate-400 mt-1">工单完成时自动设置的保修天数，0表示不自动设置</p></div>
           <div><label class="block text-sm font-medium mb-1">师傅提成比例(%)</label><input type="number" name="commissionRate" value="${s.commissionRate||30}" min="0" max="100" class="w-full border rounded-lg px-3 py-2 text-sm"></div>
           <div><label class="block text-sm font-medium mb-1">报表标题</label><input type="text" name="reportTitle" value="${s.reportTitle}" class="w-full border rounded-lg px-3 py-2 text-sm"></div>
@@ -3533,10 +3562,17 @@ app.get('/settings', requireAdmin, (req, res) => {
 
 app.post('/settings', requireAdmin, (req, res) => {
   const data = readData();
-  const allowed = ['storeName','storePhone','storeAddress','storeHours','slaHours','warrantyMonths','commissionRate','reportTitle','aiApiKey','aiModel','aiBaseUrl','bulletin','wechatAppId','wechatAppSecret','wechatTemplateId','wechatEnabled'];
+  const allowed = ['storeName','storePhone','storeAddress','storeHours','slaHours','warrantyMonths','commissionRate','reportTitle','aiApiKey','aiModel','aiBaseUrl','bulletin','wechatAppId','wechatAppSecret','wechatTemplateId','wechatEnabled','pointsRate'];
   Object.keys(req.body).forEach(k => {
     if (allowed.includes(k)) data.settings[k] = req.body[k];
   });
+  // 会员等级阈值
+  data.settings.memberLevels = {
+    bronze: 0,
+    silver: parseFloat(req.body.mlSilver) || 500,
+    gold: parseFloat(req.body.mlGold) || 2000,
+    diamond: parseFloat(req.body.mlDiamond) || 5000
+  };
   saveData(data);
   logAction(req.session.user.name, '修改设置', '系统设置已更新');
   res.redirect('/settings');

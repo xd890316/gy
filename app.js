@@ -198,6 +198,11 @@ const shardCache = {};
 const SHARD_PREFIX = 'data.shard.';
 function shardPath(name) { return path.join(DATA_DIR, SHARD_PREFIX + name + '.json'); }
 
+// 读缓存：2秒内重复读取命中缓存
+var _dataCache = null;
+var _dataCacheTime = 0;
+var _dataCacheTTL = 2000; // 2秒
+
 function loadShard(name) {
   if (shardCache[name] !== undefined) return shardCache[name];
   const fp = shardPath(name);
@@ -257,6 +262,9 @@ function migrateToShards() {
 }
 
 function readData() {
+  // 缓存命中：2秒内返回缓存数据
+  var now = Date.now();
+  if (_dataCache && (now - _dataCacheTime) < _dataCacheTTL) return _dataCache;
   const core = loadShard('core');
   const result = {
     users: core.users || [],
@@ -296,10 +304,14 @@ function readData() {
     if (shardCache.core) shardCache.core.stores = result.stores;
     saveShard('core');
   }
+  _dataCache = result;
+  _dataCacheTime = Date.now();
   return result;
 }
 
 function saveData(data) {
+  // 写入时清除读缓存
+  _dataCache = null;
   shardCache.core = { users: data.users||[], settings: data.settings||{}, technicians: data.technicians||[], stores: data.stores||[], wechatBindings: data.wechatBindings||[] };
   saveShard('core');
   ['orders','deliveries','quotations','purchases','parts','customers','messages','bulletins','suppliers','activityLog','transfers','knowledge','attendance','sales','coupons','followups','trash'].forEach(n => {

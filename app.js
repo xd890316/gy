@@ -238,11 +238,13 @@ function loadFromSQLite(table) {
     return rows.map(r => {
       const obj = {};
       for (const [k, v] of Object.entries(r)) {
+        // SQLite 字段名 → 驼峰（优先用映射表，其次自动转换）
+        var camelKey = SQL_TO_JSON_FIELDS[k] || k.replace(/_([a-z])/g, function(m, c) { return c.toUpperCase(); });
         // 尝试解析 JSON 字符串字段
         if (typeof v === 'string' && (v.startsWith('[') || v.startsWith('{')) && v !== '[]') {
-          try { obj[k] = JSON.parse(v); } catch(e) { obj[k] = v; }
+          try { obj[camelKey] = JSON.parse(v); } catch(e) { obj[camelKey] = v; }
         } else {
-          obj[k] = v;
+          obj[camelKey] = v;
         }
       }
       return obj;
@@ -417,7 +419,20 @@ const JSON_TO_SQL_FIELDS = {
   'convKey': 'conv_key',
   'userName': 'user_name',
   'wechatBindings': 'wechat_bindings',
+  // activity_log 字段映射（JSON→SQLite）
+  'user': 'operator',
+  'time': 'created_at',
+  // messages 字段映射
+  'senderName': 'from_user',
+  'timestamp': 'created_at',
+  'target': 'to_user',
 };
+
+// 构建 SQL → JSON 反向映射（放在 JSON_TO_SQL_FIELDS 之后）
+const SQL_TO_JSON_FIELDS = {};
+for (var jk in JSON_TO_SQL_FIELDS) {
+  SQL_TO_JSON_FIELDS[JSON_TO_SQL_FIELDS[jk]] = jk;
+}
 
 function saveArrayToSQLite(db, table, items) {
   if (!Array.isArray(items)) return;
@@ -466,6 +481,16 @@ function autoSyncSQLite() {
   const db = getDb();
   if (!db) return;
   try {
+    // 读取 JSON 分片数据（直接从文件读取，不依赖 shardCache）
+    function loadJSONShard(name) {
+      try {
+        const fp = shardPath(name);
+        if (!fs.existsSync(fp)) return null;
+        const raw = fs.readFileSync(fp, 'utf-8');
+        const plain = decrypt(raw.slice(1));
+        return JSON.parse(plain);
+      } catch(e) { return null; }
+    }
     // 检查 SQLite 是否有数据
     var tables = ['users','technicians','stores','orders','customers','parts','suppliers','coupons','deliveries','quotations','purchases','transfers','knowledge','messages','activity_log','followups'];
     var needsSync = false;
@@ -473,14 +498,16 @@ function autoSyncSQLite() {
       try {
         var c = db.prepare('SELECT COUNT(*) as c FROM '+t).get();
         if (c.c === 0) {
-          // 检查 JSON 是否有数据
+          // 检查 JSON 是否有数据（从文件直接读取）
           var shardName = ({'activity_log':'activityLog','users':'core','technicians':'core','stores':'core'})[t] || t;
-          var data = shardCache[shardName];
-          if (!data && shardName === 'core') data = shardCache.core;
-          if (data && Array.isArray(data) && data.length > 0) needsSync = true;
-          if (data && shardName === 'core') {
-            if (t === 'users' && data.users && data.users.length > 0) needsSync = true;
-            if (t === 'technicians' && data.technicians && data.technicians.length > 0) needsSync = true;
+          var data = null;
+          if (shardName === 'core') {
+            var core = loadJSONShard('core');
+            if (core && t === 'users' && core.users && core.users.length > 0) needsSync = true;
+            if (core && t === 'technicians' && core.technicians && core.technicians.length > 0) needsSync = true;
+          } else {
+            data = loadJSONShard(shardName);
+            if (data && Array.isArray(data) && data.length > 0) needsSync = true;
           }
         }
       } catch(e) {}
@@ -490,17 +517,27 @@ function autoSyncSQLite() {
       var count = 0;
       tables.forEach(function(t) {
         var shardName = ({'activity_log':'activityLog','users':'core','technicians':'core','stores':'core'})[t] || t;
-        var data = shardCache[shardName];
-        if (!data && shardName === 'core') data = shardCache.core;
-        if (data && shardName === 'core' && ['users','technicians','stores'].includes(t) && data[t]) {
-          saveArrayToSQLite(db, t, data[t]);
-          count += data[t].length;
-        } else if (data && Array.isArray(data) && data.length > 0 && SHARD_TO_TABLE[shardName]) {
-          saveArrayToSQLite(db, SHARD_TO_TABLE[shardName], data);
+        var data = null;
+        if (shardName === 'core') {
+          var core = loadJSONShard('core');
+          if (core && ['users','technicians','stores'].includes(t) && core[t]) {
+            data = core[t];
+          }
+        } else {
+          data = loadJSONShard(shardName);
+        }
+        if (data && Array.isArray(data) && data.length > 0) {
+          saveArrayToSQLite(db, t, data);
           count += data.length;
         }
       });
       console.log('[数据库] 同步完成！共 ' + count + ' 条数据');
+      // 同步后清除 shardCache，下次读取从 SQLite 加载
+      tables.forEach(function(t) {
+        var shardName = ({'activity_log':'activityLog','users':'core','technicians':'core','stores':'core'})[t] || t;
+        delete shardCache[shardName];
+      });
+      delete shardCache.core;
     }
   } catch(e) {
     console.error('[数据库] 自动同步失败:', e.message);
@@ -679,14 +716,17 @@ function doAutoBackup() {
   try {
     const now = new Date();
     const ts = now.getFullYear() + '-' + String(now.getMonth()+1).padStart(2,'0') + '-' + String(now.getDate()).padStart(2,'0') + '_' + String(now.getHours()).padStart(2,'0') + '-' + String(now.getMinutes()).padStart(2,'0');
-    // 备份所有分片文件
-    const shardFiles = fs.readdirSync(DATA_DIR).filter(f => f.startsWith(SHARD_PREFIX) && f.endsWith('.json'));
-    if (shardFiles.length === 0 && !fs.existsSync(DATA_FILE)) return;
     const bakDir = path.join(BACKUP_DIR, 'snap_' + ts);
     fs.mkdirSync(bakDir, { recursive: true });
+    // 备份所有分片文件
+    const shardFiles = fs.readdirSync(DATA_DIR).filter(f => f.startsWith(SHARD_PREFIX) && f.endsWith('.json'));
     shardFiles.forEach(f => fs.copyFileSync(path.join(DATA_DIR, f), path.join(bakDir, f)));
+    // 备份 SQLite 数据库
+    const dbFile = path.join(DATA_DIR, 'data', 'system.db');
+    if (fs.existsSync(dbFile)) fs.copyFileSync(dbFile, path.join(bakDir, 'system.db'));
     // 也备份旧 data.json（如果存在）
     if (fs.existsSync(DATA_FILE)) fs.copyFileSync(DATA_FILE, path.join(bakDir, 'data.json'));
+    var backedCount = shardFiles.length + (fs.existsSync(dbFile)?1:0) + (fs.existsSync(DATA_FILE)?1:0);
     // 保留最近30份快照，删除更旧的
     const snaps = fs.readdirSync(BACKUP_DIR).filter(f => f.startsWith('snap_')).sort();
     while (snaps.length > 30) {
@@ -695,7 +735,7 @@ function doAutoBackup() {
       fs.readdirSync(oldDir).forEach(f => fs.unlinkSync(path.join(oldDir, f)));
       fs.rmdirSync(oldDir);
     }
-    console.log('[备份] 已备份 ' + shardFiles.length + ' 个分片 -> ' + bakDir);
+    console.log('[备份] 已备份 ' + backedCount + ' 个文件 -> ' + bakDir);
   } catch(e) { console.error('[备份失败]', e.message); }
 }
 

@@ -859,7 +859,7 @@ const allRoutesH = {
   requireAuth: requireAuth, requirePerm: requirePerm, requireAdmin: requireAdmin,
   requireAnyUser: requireAnyUser, requireTech: requireTech,
   readData: readData, saveData: saveData, logAction: logAction, hasPermission: hasPermission, sanitize: sanitize,
-  renderTimeline: renderTimeline, deriveConvKey: deriveConvKey, encryptMsg: encryptMsg, decryptMsg: decryptMsg,
+  renderTimeline: renderTimeline, renderItems: renderItems, deriveConvKey: deriveConvKey, encryptMsg: encryptMsg, decryptMsg: decryptMsg,
   html: html,
   APP_VERSION: APP_VERSION, PORT: PORT, HTTPS_PORT: HTTPS_PORT,
   upload: upload, loginLimiter: loginLimiter,

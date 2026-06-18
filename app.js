@@ -277,7 +277,10 @@ function readData() {
     knowledge: loadShard('knowledge'),
     attendance: loadShard('attendance'),
     sales: loadShard('sales'),
-    wechatBindings: core.wechatBindings || []
+    wechatBindings: core.wechatBindings || [],
+    coupons: loadShard('coupons'),
+    followups: loadShard('followups'),
+    trash: loadShard('trash')
   };
   // 刷新权限缓存（支持自定义职位权限配置）
   if (result.settings && result.settings.positionPerms) {
@@ -299,7 +302,7 @@ function readData() {
 function saveData(data) {
   shardCache.core = { users: data.users||[], settings: data.settings||{}, technicians: data.technicians||[], stores: data.stores||[], wechatBindings: data.wechatBindings||[] };
   saveShard('core');
-  ['orders','deliveries','quotations','purchases','parts','customers','messages','bulletins','suppliers','activityLog','transfers','knowledge','attendance','sales'].forEach(n => {
+  ['orders','deliveries','quotations','purchases','parts','customers','messages','bulletins','suppliers','activityLog','transfers','knowledge','attendance','sales','coupons','followups','trash'].forEach(n => {
     if (data[n] !== undefined) { shardCache[n] = data[n]; saveShard(n); }
   });
 }

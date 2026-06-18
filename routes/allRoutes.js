@@ -865,7 +865,7 @@ app.get('/', requireAuth, (req, res) => {
     const delSm = { 'pending':'待送货','shipped':'送货中','completed':'已送达' };
     const delTag = {'pending':'bg-orange-100 text-orange-700','shipped':'bg-blue-100 text-blue-700','completed':'bg-green-100 text-green-700'};
     const delSt = o.delivery&&o.delivery.status||'pending';
-    return `<tr class="border-b border-slate-50 hover:bg-slate-50${isDel?' bg-blue-50/30':''}"><td class="px-5 py-3 font-mono text-xs${isDel?' text-blue-600':''}">${o.orderNo}</td><td class="px-5 py-3"><div class="font-medium">${o.customerName}</div><div class="text-xs text-slate-400">${o.customerPhone}</div></td><td class="px-5 py-3">${isDel?'<span class="text-blue-600">送货单</span>':(o.deviceType||'-')}</td><td class="px-5 py-3">${o.urgency === '特急' ? '<span class="text-red-600 font-semibold text-xs">🔴 特急</span>' : o.urgency === '紧急' ? '<span class="text-orange-600 font-semibold text-xs">🟠 紧急</span>' : '<span class="text-slate-400 text-xs">普通</span>'}</td><td class="px-5 py-3"><span class="text-xs bg-slate-100 px-2 py-1 rounded">${isDel?'送货':(o.repairType||'通用')}</span></td><td class="px-5 py-3">${isDel?(o.delivery&&o.delivery.technician||'-'):(o.technician||'-')}</td><td class="px-5 py-3"><span class="badge ${isDel?delTag[delSt]:(sm[o.status]||'')}">${isDel?(delSm[delSt]||'待送货'):o.status}</span></td><td class="px-5 py-3 font-medium">${isDel?'-':'¥'+(o.totalFee||0).toFixed(2)}</td><td class="px-5 py-3"><a href="${isDel?'/delivery/':'/order/'}${o.id}" class="text-blue-600 text-xs hover:underline">详情</a>${isDel?'<a href="/delivery/'+o.id+'/delivery-print" target="_blank" class="text-green-600 text-xs hover:underline ml-2">打印</a>':'<a href="/order/'+o.id+'/print" target="_blank" class="text-green-600 text-xs hover:underline ml-2">打印</a>'+(o.delivery?' <a href="/order/'+o.id+'/delivery-print" target="_blank" class="text-amber-600 text-xs hover:underline ml-1">送货单</a>':'')}</td></tr>`;
+    return `<tr class="border-b border-slate-50 hover:bg-slate-50${isDel?' bg-blue-50/30':''}"><td class="px-5 py-3 font-mono text-xs${isDel?' text-blue-600':''}">${o.orderNo}</td><td class="px-5 py-3"><div class="font-medium">${o.customerName}</div><div class="text-xs text-slate-400">${o.customerPhone}</div></td><td class="px-5 py-3">${isDel?'<span class="text-blue-600">送货单</span>':(o.deviceType||'-')}</td><td class="px-5 py-3">${o.urgency === '特急' ? '<span class="text-red-600 font-semibold text-xs">🔴 特急</span>' : o.urgency === '紧急' ? '<span class="text-orange-600 font-semibold text-xs">🟠 紧急</span>' : '<span class="text-slate-400 text-xs">普通</span>'}</td><td class="px-5 py-3"><span class="text-xs bg-slate-100 px-2 py-1 rounded">${isDel?'送货':(o.repairType||'通用')}</span></td><td class="px-5 py-3">${isDel?(o.delivery&&o.delivery.technician||'-'):(o.technician||'-')}</td><td class="px-5 py-3"><span class="badge ${isDel?delTag[delSt]:(sm[o.status]||'')}">${isDel?(delSm[delSt]||'待送货'):o.status}</span></td><td class="px-5 py-3 font-medium">${isDel?'-':'¥'+(o.totalFee||0).toFixed(2)}</td><td class="px-5 py-3"><a href="${isDel?'/delivery/':'/order/'}${o.id}" class="text-blue-600 text-xs hover:underline">详情</a>${isDel?'<a href="/delivery/'+o.id+'/delivery-print" target="_blank" class="text-green-600 text-xs hover:underline ml-2">打印</a>':'<a href="/order/'+o.id+'/print" target="_blank" class="text-green-600 text-xs hover:underline ml-2">打印</a><a href="/order/'+o.id+'/receipt-print" target="_blank" class="text-purple-600 text-xs hover:underline ml-1">小票</a>'+(o.delivery?' <a href="/order/'+o.id+'/delivery-print" target="_blank" class="text-amber-600 text-xs hover:underline ml-1">送货单</a>':'')}</td></tr>`;
   }).join('');
 
   res.send(html('仪表盘', `
@@ -1092,7 +1092,23 @@ app.get('/orders', requireAuth, (req, res) => {
       body: JSON.stringify({ids: ids})
     }).then(r=>r.json()).then(d=>{ alert(d.message); location.reload(); });
   }
-  </script>`, req.session.user));
+  // 加载超时工单通知
+  fetch('/api/notifications?count=1').then(r=>r.json()).then(n=>{
+    if(n.unread>0){
+      fetch('/api/notifications').then(r=>r.json()).then(d=>{
+        var slaList=document.getElementById('slaList');
+        var slaBanner=document.getElementById('slaBanner');
+        if(!slaList||!slaBanner)return;
+        var overdue=d.notifications.filter(function(n){return n.type==='danger'&&n.title.indexOf('超时')>=0});
+        if(overdue.length>0){
+          document.getElementById('slaTitle').textContent='工单超时提醒（'+overdue.length+' 个）';
+          slaList.innerHTML=overdue.map(function(n){return '<li class="flex items-center gap-2"><span class="w-1.5 h-1.5 rounded-full bg-red-500 flex-shrink-0"></span><a href="'+n.link+'" class="hover:underline">'+n.detail+'</a></li>'}).join('');
+          slaBanner.classList.remove('hidden');
+        }
+      });
+    }
+  });
+</script>`, req.session.user));
 });
 
 // ========== 创建工单 ==========
@@ -1605,7 +1621,7 @@ app.get('/order/:id', requireAuth, (req, res) => {
       <div class="flex items-center gap-3"><a href="${order.orderType === 'delivery' ? '/deliveries' : '/orders'}" class="text-slate-400 hover:text-slate-600">&larr;</a><div><h1 class="text-2xl font-bold">${order.orderType === 'delivery' ? '送货单详情' : '工单详情'}</h1><p class="text-slate-500 text-sm">${order.orderNo}</p></div></div>
       <div class="flex gap-2 no-print">
         ${order.orderType !== 'delivery' ? '<a href="/order/'+order.id+'/edit" class="px-3 py-2 border border-blue-300 text-blue-600 rounded-lg text-sm hover:bg-blue-50">编辑</a>' : ''}
-        ${order.orderType !== 'delivery' ? '<a href="/order/'+order.id+'/print" target="_blank" class="px-3 py-2 border rounded-lg text-sm hover:bg-slate-50">打印</a>' : ''}
+        ${order.orderType !== 'delivery' ? '<a href="/order/'+order.id+'/print" target="_blank" class="px-3 py-2 border rounded-lg text-sm hover:bg-slate-50">打印</a><a href="/order/'+order.id+'/receipt-print" target="_blank" class="px-3 py-2 border rounded-lg text-sm hover:bg-purple-50 text-purple-600">小票</a>' : ''}
         ${order.orderType !== 'delivery' ? '<a href="/api/export/order/'+order.id+'/xlsx" class="px-3 py-2 bg-green-600 text-white rounded-lg text-sm hover:bg-green-500">导出 Excel</a>' : ''}
         ${order.orderType !== 'delivery' ? '<a href="/api/export/order/'+order.id+'/pdf" target="_blank" class="px-3 py-2 bg-blue-600 text-white rounded-lg text-sm hover:bg-blue-500">导出 PDF</a>' : ''}
         <a href="/order/${order.id}/delete" class="px-3 py-2 bg-red-500 text-white rounded-lg text-sm" onclick="return confirm('确认删除？')">删除</a>
@@ -2487,6 +2503,64 @@ ${order.notes ? '<div class="s">\u5907\u6ce8</div><div class="note">'+order.note
 <div class="ft">${s.storeAddress} &nbsp;|&nbsp; \u7535\u8bdd\uff1a${s.storePhone} &nbsp;|&nbsp; \u7f16\u53f7\uff1a${order.orderNo}</div>
 <button class="bp no-print" onclick="window.print()">\u6253\u5370\u8ba2\u5355</button>
 </body></html>`);
+});
+
+// ========== 小票打印（58mm/80mm 热敏小票格式） ==========
+app.get('/order/:id/receipt-print', requireAuth, (req, res) => {
+  const data = readData();
+  const order = data.orders.find(o => o.id === req.params.id);
+  if (!order) return res.send('工单不存在');
+  const s = data.settings;
+  const parts = order.partsList || [];
+  const partsCost = order.partsCost || 0;
+  const laborFee = order.laborFee || 0;
+  const totalFee = order.totalFee || 0;
+  const now = new Date();
+  const printTime = now.getFullYear()+'/'+String(now.getMonth()+1).padStart(2,'0')+'/'+String(now.getDate()).padStart(2,'0')+' '+String(now.getHours()).padStart(2,'0')+':'+String(now.getMinutes()).padStart(2,'0');
+  const partsRows = parts.map((p,i) => `<div class="item"><span>${p.name}${p.spec?' ('+p.spec+')':''} x${p.quantity||1}</span><span class="r">¥${((parseInt(p.quantity)||1)*(parseFloat(p.unitPrice)||0)).toFixed(2)}</span></div>`).join('');
+  const paySt = order.paymentStatus==='已支付'?'✅ 已支付':order.paymentStatus||'⏳ 未支付';
+  const payClr = order.paymentStatus==='已支付'?'#16a34a':'#d97706';
+  res.send('<!DOCTYPE html><html><head><meta charset="UTF-8"><title>小票 '+order.orderNo+'</title><style>'+
+    '@page{margin:0;size:80mm auto}'+
+    '*{margin:0;padding:0;box-sizing:border-box}'+
+    'body{width:80mm;margin:0 auto;padding:8mm 4mm 4mm;font-family:"Courier New","PingFang SC",monospace;font-size:12px;color:#222;line-height:1.5}'+
+    '@media print{body{width:auto}}'+
+    '.hdr{text-align:center;padding-bottom:6px;border-bottom:1px dashed #ccc;margin-bottom:8px}'+
+    '.hdr .nm{font-size:16px;font-weight:700;letter-spacing:2px}'+
+    '.hdr .no{font-size:11px;color:#666;margin-top:2px;font-family:monospace}'+
+    '.hdr .addr{font-size:10px;color:#999;margin-top:1px}'+
+    '.div{border-top:1px dashed #ccc;margin:6px 0;padding-top:6px}'+
+    '.row{display:flex;justify-content:space-between;padding:2px 0;font-size:11px}'+
+    '.row .l{color:#666;min-width:52px}'+
+    '.row .v{text-align:right}'+
+    '.item{display:flex;justify-content:space-between;padding:2px 0 2px 4px;font-size:11px;border-bottom:1px dotted #eee}'+
+    '.item .r{font-weight:600}'+
+    '.fee{display:flex;justify-content:space-between;padding:3px 0;font-size:11px}'+
+    '.fee.t{font-size:14px;font-weight:700;color:#2563eb;border-top:2px solid #222;padding-top:6px;margin-top:2px}'+
+    '.pay{text-align:center;padding:6px 0;font-size:13px;color:'+payClr+';font-weight:700}'+
+    '.sg{display:flex;justify-content:space-between;margin-top:10px;padding-top:6px;border-top:1px dashed #ccc}'+
+    '.sg>div{text-align:center;flex:1}'+
+    '.sg .lb{font-size:9px;color:#999}'+
+    '.sg .ln{display:inline-block;width:80%;border-bottom:1px solid #666;margin-top:2px;height:20px}'+
+    '.ft{text-align:center;margin-top:8px;padding-top:6px;border-top:1px dashed #ccc;font-size:10px;color:#999}'+
+    '</style></head><body onload="window.print()">'+
+    '<div class="hdr"><div class="nm">'+s.storeName+'</div><div class="no">#'+order.orderNo+'</div><div class="addr">'+(s.storeAddress||'')+' | '+(s.storePhone||'')+'</div></div>'+
+    '<div class="row"><span class="l">客户</span><span>'+order.customerName+'</span></div>'+
+    '<div class="row"><span class="l">电话</span><span>'+order.customerPhone+'</span></div>'+
+    '<div class="row"><span class="l">设备</span><span>'+(order.deviceType||'-')+' '+(order.deviceModel||'')+'</span></div>'+
+    '<div class="row"><span class="l">类型</span><span>'+(order.repairType||'通用')+' | '+(order.technician||'-')+'</span></div>'+
+    '<div class="row"><span class="l">时间</span><span>'+printTime+'</span></div>'+
+    (order.faultDescription?'<div class="div"></div><div style="font-size:11px;color:#555;padding:2px 0">故障: '+order.faultDescription+'</div>':'')+
+    (parts.length?'<div class="div"></div>'+partsRows:'')+
+    '<div class="div"></div>'+
+    '<div class="fee"><span>配件费</span><span>¥'+partsCost.toFixed(2)+'</span></div>'+
+    '<div class="fee"><span>人工费</span><span>¥'+laborFee.toFixed(2)+'</span></div>'+
+    '<div class="fee t"><span>合计</span><span>¥'+totalFee.toFixed(2)+'</span></div>'+
+    '<div class="pay">'+paySt+'</div>'+
+    (order.notes?'<div style="font-size:10px;color:#888;padding:4px 0;border-top:1px dotted #ccc;margin-top:4px">备注: '+order.notes+'</div>':'')+
+    '<div class="sg"><div><div class="lb">客户签字</div><div class="ln"></div></div><div><div class="lb">师傅签字</div><div class="ln"></div></div></div>'+
+    '<div class="ft">感谢您的信任与支持！</div>'+
+    '</body></html>');
 });
 
 // ========== 送货单打印 ==========

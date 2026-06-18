@@ -419,6 +419,13 @@ const JSON_TO_SQL_FIELDS = {
   'convKey': 'conv_key',
   'userName': 'user_name',
   'wechatBindings': 'wechat_bindings',
+  // activity_log 字段映射（JSON→SQLite）
+  'user': 'operator',
+  'time': 'created_at',
+  // messages 字段映射
+  'senderName': 'from_user',
+  'timestamp': 'created_at',
+  'target': 'to_user',
 };
 
 // 构建 SQL → JSON 反向映射（放在 JSON_TO_SQL_FIELDS 之后）
@@ -474,6 +481,16 @@ function autoSyncSQLite() {
   const db = getDb();
   if (!db) return;
   try {
+    // 读取 JSON 分片数据（直接从文件读取，不依赖 shardCache）
+    function loadJSONShard(name) {
+      try {
+        const fp = shardPath(name);
+        if (!fs.existsSync(fp)) return null;
+        const raw = fs.readFileSync(fp, 'utf-8');
+        const plain = decrypt(raw.slice(1));
+        return JSON.parse(plain);
+      } catch(e) { return null; }
+    }
     // 检查 SQLite 是否有数据
     var tables = ['users','technicians','stores','orders','customers','parts','suppliers','coupons','deliveries','quotations','purchases','transfers','knowledge','messages','activity_log','followups'];
     var needsSync = false;
@@ -481,14 +498,16 @@ function autoSyncSQLite() {
       try {
         var c = db.prepare('SELECT COUNT(*) as c FROM '+t).get();
         if (c.c === 0) {
-          // 检查 JSON 是否有数据
+          // 检查 JSON 是否有数据（从文件直接读取）
           var shardName = ({'activity_log':'activityLog','users':'core','technicians':'core','stores':'core'})[t] || t;
-          var data = shardCache[shardName];
-          if (!data && shardName === 'core') data = shardCache.core;
-          if (data && Array.isArray(data) && data.length > 0) needsSync = true;
-          if (data && shardName === 'core') {
-            if (t === 'users' && data.users && data.users.length > 0) needsSync = true;
-            if (t === 'technicians' && data.technicians && data.technicians.length > 0) needsSync = true;
+          var data = null;
+          if (shardName === 'core') {
+            var core = loadJSONShard('core');
+            if (core && t === 'users' && core.users && core.users.length > 0) needsSync = true;
+            if (core && t === 'technicians' && core.technicians && core.technicians.length > 0) needsSync = true;
+          } else {
+            data = loadJSONShard(shardName);
+            if (data && Array.isArray(data) && data.length > 0) needsSync = true;
           }
         }
       } catch(e) {}
@@ -498,17 +517,27 @@ function autoSyncSQLite() {
       var count = 0;
       tables.forEach(function(t) {
         var shardName = ({'activity_log':'activityLog','users':'core','technicians':'core','stores':'core'})[t] || t;
-        var data = shardCache[shardName];
-        if (!data && shardName === 'core') data = shardCache.core;
-        if (data && shardName === 'core' && ['users','technicians','stores'].includes(t) && data[t]) {
-          saveArrayToSQLite(db, t, data[t]);
-          count += data[t].length;
-        } else if (data && Array.isArray(data) && data.length > 0 && SHARD_TO_TABLE[shardName]) {
-          saveArrayToSQLite(db, SHARD_TO_TABLE[shardName], data);
+        var data = null;
+        if (shardName === 'core') {
+          var core = loadJSONShard('core');
+          if (core && ['users','technicians','stores'].includes(t) && core[t]) {
+            data = core[t];
+          }
+        } else {
+          data = loadJSONShard(shardName);
+        }
+        if (data && Array.isArray(data) && data.length > 0) {
+          saveArrayToSQLite(db, t, data);
           count += data.length;
         }
       });
       console.log('[数据库] 同步完成！共 ' + count + ' 条数据');
+      // 同步后清除 shardCache，下次读取从 SQLite 加载
+      tables.forEach(function(t) {
+        var shardName = ({'activity_log':'activityLog','users':'core','technicians':'core','stores':'core'})[t] || t;
+        delete shardCache[shardName];
+      });
+      delete shardCache.core;
     }
   } catch(e) {
     console.error('[数据库] 自动同步失败:', e.message);

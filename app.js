@@ -917,6 +917,8 @@ function hotReloadRoutes() {
              p.indexOf('/trash') !== 0 &&
              p.indexOf('/api/backup') !== 0 && p.indexOf('/api/init') !== 0 &&
              p.indexOf('/api/trash') !== 0 &&
+             p.indexOf('/api/order/') !== 0 &&
+             p.indexOf('/track') !== 0 &&
              p.indexOf('/api/wechat') !== 0;
     });
   }

@@ -3694,7 +3694,7 @@ app.get('/quotations', requireAuth, (req, res) => {
 
   res.send(html('报价单管理', `
   <div class="max-w-7xl mx-auto">
-    <div class="flex justify-between items-center mb-6"><div><h1 class="text-2xl font-bold">报价单管理</h1><p class="text-sm text-slate-500 mt-1">创建和管理客户报价单</p></div><div class="flex gap-2"><a href="/api/export/quotations" class="px-4 py-2 bg-green-600 hover:bg-green-500 text-white rounded-lg text-sm">导出 Excel</a><a href="/api/export/quotations-pdf" target="_blank" class="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-sm">导出 PDF</a><a href="/quotation/create" class="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-sm">+ 新建报价单</a>' : ''}</div></div>
+    <div class="flex justify-between items-center mb-6"><div><h1 class="text-2xl font-bold">报价单管理</h1><p class="text-sm text-slate-500 mt-1">创建和管理客户报价单</p></div><div class="flex gap-2"><a href="/api/export/quotations" class="px-4 py-2 bg-green-600 hover:bg-green-500 text-white rounded-lg text-sm">导出 Excel</a><a href="/api/export/quotations-pdf" target="_blank" class="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-sm">导出 PDF</a><a href="/quotation/create" class="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-sm">+ 新建报价单</a></div></div>
     <div class="bg-white rounded-xl border p-4 mb-4"><form class="flex gap-2"><input type="text" name="keyword" value="${req.query.keyword||''}" placeholder="搜索报价单号/客户名/电话" class="flex-1 border rounded-lg px-3 py-2 text-sm"><button class="px-4 py-2 bg-slate-100 hover:bg-slate-200 rounded-lg text-sm">搜索</button><a href="/quotations" class="px-4 py-2 bg-slate-50 hover:bg-slate-100 rounded-lg text-sm ${kw?'':'hidden'}">清除</a></form></div>
     <div class="bg-white rounded-xl border overflow-x-auto"><table class="w-full text-sm"><thead><tr class="text-left text-slate-500 bg-slate-50"><th class="px-4 py-3 text-xs font-medium">报价单号</th><th class="px-4 py-3 text-xs font-medium">客户</th><th class="px-4 py-3 text-xs font-medium">标题</th><th class="px-4 py-3 text-xs font-medium">总金额</th><th class="px-4 py-3 text-xs font-medium">状态</th><th class="px-4 py-3 text-xs font-medium">日期</th><th class="px-4 py-3 text-xs font-medium">操作</th></tr></thead><tbody>${rows}</tbody></table></div>
   </div>
@@ -7080,15 +7080,38 @@ app.get('/coupons', requirePerm('coupon:*'), (req, res) => {
   const data = readData();
   var coupons = data.coupons || [];
   var rows = coupons.sort(function(a,b){return new Date(b.createdAt) - new Date(a.createdAt)}).map(function(c){
-    return '<tr class="border-b text-sm"><td class="px-3 py-2 font-mono">'+c.code+'</td><td class="px-3 py-2">'+(c.type==='fixed'?'¥'+c.value: c.value+'%')+'</td><td class="px-3 py-2 text-xs text-slate-500">¥'+c.minAmount+'</td><td class="px-3 py-2">'+(c.useCount||0)+'/'+(c.maxUses||'∞')+'</td><td class="px-3 py-2"><span class="text-xs '+(new Date(c.expiresAt) > new Date()?'text-green-600':'text-red-600')+'">'+(new Date(c.expiresAt) > new Date()?'有效':'已过期')+'</span></td><td class="px-3 py-2">'+new Date(c.expiresAt).toLocaleDateString('zh-CN')+'</td><td class="px-3 py-2"><button onclick="delCoupon(' + c.id + ')" class="text-red-500 text-xs hover:underline">删除</button></td></tr>';
+    var nm = c.name ? '<div class="text-xs text-slate-400">'+sanitize(c.name)+'</div>' : '';
+    return '<tr class="border-b text-sm"><td class="px-3 py-2"><span class="font-mono">'+c.code+'</span>'+nm+'</td><td class="px-3 py-2">'+(c.type==='fixed'?'¥'+c.value: c.value+'%off')+'</td><td class="px-3 py-2 text-xs text-slate-500">¥'+(c.minAmount||0).toFixed(0)+'</td><td class="px-3 py-2">'+(c.useCount||0)+'/'+(c.maxUses||'∞')+'</td><td class="px-3 py-2"><span class="text-xs '+(new Date(c.expiresAt) > new Date()?'text-green-600 font-medium':'text-red-600')+'">'+(new Date(c.expiresAt) > new Date()?'有效':'已过期')+'</span></td><td class="px-3 py-2 text-xs text-slate-500">'+new Date(c.expiresAt).toLocaleDateString('zh-CN')+'</td><td class="px-3 py-2"><button onclick="delCoupon(\u0027'+c.id+'\u0027)" class="text-red-500 text-xs hover:underline">删除</button></td></tr>';
   }).join('');
-  res.send(html('优惠券管理','<div class="max-w-6xl mx-auto"><div class="bg-white rounded-xl border p-4 mb-4"><form method="POST" action="/api/coupon/create" class="grid grid-cols-6 gap-3 items-end"><div><label class="block text-xs text-slate-500 mb-1">优惠码</label><input type="text" name="code" required class="border rounded px-2 py-1.5 text-sm w-full" placeholder="VIP50"></div><div><label class="block text-xs text-slate-500 mb-1">类型</label><select name="type" class="border rounded px-2 py-1.5 text-sm w-full"><option value="fixed">固定金额</option><option value="percent">百分比</option></select></div><div><label class="block text-xs text-slate-500 mb-1">面值</label><input type="number" name="value" step="0.01" required class="border rounded px-2 py-1.5 text-sm w-full" placeholder="50"></div><div><label class="block text-xs text-slate-500 mb-1">最低消费</label><input type="number" name="minAmount" step="0.01" class="border rounded px-2 py-1.5 text-sm w-full" placeholder="0"></div><div><label class="block text-xs text-slate-500 mb-1">有效期至</label><input type="date" name="expiresAt" required class="border rounded px-2 py-1.5 text-sm w-full"></div><button type="submit" class="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm">创建</button></form></div><div class="bg-white rounded-xl border overflow-hidden"><table class="w-full"><thead><tr class="bg-slate-50 text-xs text-slate-500"><th class="px-3 py-2 text-left">优惠码</th><th class="px-3 py-2 text-left">优惠</th><th class="px-3 py-2 text-left">最低消费</th><th class="px-3 py-2 text-left">使用次数</th><th class="px-3 py-2 text-left">状态</th><th class="px-3 py-2 text-left">有效期</th><th class="px-3 py-2 text-left">操作</th></tr></thead><tbody>'+(rows||'<tr><td colspan="7" class="text-center py-8 text-slate-400">暂无优惠券</td></tr>')+'</tbody></table></div></div><script>function delCoupon(i){if(!confirm("确认删除？"))return;fetch("/api/coupon/delete",{method:"POST",headers:{"Content-Type":"application/json","x-csrf-token":getCsrfToken()},body:JSON.stringify({id:i})}).then(function(r){return r.json()}).then(function(d){alert(d.message);location.reload()})}</script>', req.session.user));
+  res.send(html('优惠券管理','<div class="max-w-6xl mx-auto"><div class="bg-white rounded-xl border p-4 mb-4"><form method="POST" action="/api/coupon/create" class="grid grid-cols-4 gap-3 items-end">'+
+  '<div><label class="block text-xs text-slate-500 mb-1">名称</label><input type="text" name="name" class="border rounded px-2 py-1.5 text-sm w-full" placeholder="如: 新客户优惠"></div>'+
+  '<div><label class="block text-xs text-slate-500 mb-1">优惠码 <button type="button" onclick="genCode()" class="text-blue-500 text-xs hover:underline">自动生成</button></label><div class="flex gap-1"><input type="text" name="code" id="couponCode" required class="border rounded px-2 py-1.5 text-sm w-full" placeholder="VIP50"><button type="button" onclick="genCode()" class="px-2 py-1.5 bg-slate-100 rounded text-xs hover:bg-slate-200" title="随机生成">🎲</button></div></div>'+
+  '<div><label class="block text-xs text-slate-500 mb-1">类型</label><select name="type" class="border rounded px-2 py-1.5 text-sm w-full"><option value="fixed">固定金额</option><option value="percent">百分比</option></select></div>'+
+  '<div><label class="block text-xs text-slate-500 mb-1">面值</label><input type="number" name="value" step="0.01" required class="border rounded px-2 py-1.5 text-sm w-full" placeholder="50"></div>'+
+  '<div><label class="block text-xs text-slate-500 mb-1">最低消费</label><input type="number" name="minAmount" step="0.01" class="border rounded px-2 py-1.5 text-sm w-full" placeholder="0"></div>'+
+  '<div><label class="block text-xs text-slate-500 mb-1">使用次数上限</label><input type="number" name="maxUses" min="1" class="border rounded px-2 py-1.5 text-sm w-full" placeholder="不限"></div>'+
+  '<div><label class="block text-xs text-slate-500 mb-1">有效期至</label><input type="date" name="expiresAt" required class="border rounded px-2 py-1.5 text-sm w-full"></div>'+
+  '<button type="submit" class="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm">创建优惠券</button></form></div>'+
+
+  '<div class="bg-white rounded-xl border p-4 mb-4"><h2 class="text-sm font-semibold mb-3">🎫 核销优惠券</h2>'+
+  '<div class="flex gap-2 items-end"><div class="flex-1"><label class="block text-xs text-slate-500 mb-1">输入客户提供的优惠码</label><input type="text" id="redeemCode" class="border rounded px-3 py-2 text-sm w-full" placeholder="输入优惠码"></div>'+
+  '<div><label class="block text-xs text-slate-500 mb-1">订单金额(¥)</label><input type="number" id="redeemAmount" step="0.01" class="border rounded px-3 py-2 text-sm w-28" placeholder="0"></div>'+
+  '<button onclick="redeemCoupon()" class="px-4 py-2 bg-green-600 hover:bg-green-500 text-white rounded-lg text-sm">核销</button></div>'+
+  '<div id="redeemResult" class="mt-3 hidden"></div></div>'+
+
+  '<div class="bg-white rounded-xl border overflow-hidden"><table class="w-full"><thead><tr class="bg-slate-50 text-xs text-slate-500"><th class="px-3 py-2 text-left">优惠码</th><th class="px-3 py-2 text-left">优惠</th><th class="px-3 py-2 text-left">最低消费</th><th class="px-3 py-2 text-left">使用次数</th><th class="px-3 py-2 text-left">状态</th><th class="px-3 py-2 text-left">有效期</th><th class="px-3 py-2 text-left">操作</th></tr></thead><tbody>'+(rows||'<tr><td colspan="7" class="text-center py-8 text-slate-400">暂无优惠券</td></tr>')+'</tbody></table></div></div>'+
+  '<script>function genCode(){var s="",c="ABCDEFGHJKLMNPQRSTUVWXYZ23456789";for(var i=0;i<8;i++)s+=c[Math.floor(Math.random()*c.length)];document.getElementById("couponCode").value=s}'+
+  'function delCoupon(i){if(!confirm("确认删除？"))return;fetch("/api/coupon/delete",{method:"POST",headers:{"Content-Type":"application/json","x-csrf-token":getCsrfToken()},body:JSON.stringify({id:i})}).then(function(r){return r.json()}).then(function(d){alert(d.message);location.reload()})}'+
+  'function redeemCoupon(){var cd=document.getElementById("redeemCode").value.trim();var amt=parseFloat(document.getElementById("redeemAmount").value)||0;if(!cd)return alert("请输入优惠码");fetch("/api/coupon/validate",{method:"POST",headers:{"Content-Type":"application/json","x-csrf-token":getCsrfToken()},body:JSON.stringify({code:cd,amount:amt})}).then(function(r){return r.json()}).then(function(d){var el=document.getElementById("redeemResult");el.classList.remove("hidden");if(d.valid){el.innerHTML="<div class=\"p-3 bg-green-50 border border-green-200 rounded-lg text-sm\">✅ "+d.message+"<br><span class=\"text-xs text-slate-500\">点击确认后，优惠将被使用</span><button onclick=\"confirmUse(\u0027"+cd+"\u0027)\" class=\"mt-2 px-3 py-1 bg-green-600 text-white rounded text-xs hover:bg-green-500\">确认使用</button></div>";el.className="mt-3"}else{el.innerHTML="<div class=\"p-3 bg-red-50 border border-red-200 rounded-lg text-sm\">❌ "+d.message+"</div>";el.className="mt-3"}})}'+
+  'function confirmUse(cd){fetch("/api/coupon/use",{method:"POST",headers:{"Content-Type":"application/json","x-csrf-token":getCsrfToken()},body:JSON.stringify({code:cd})}).then(function(r){return r.json()}).then(function(d){alert(d.message);location.reload()})}'+
+  '</script>', req.session.user));
 });
 
+// Create coupon API (add name field)
 app.post('/api/coupon/create', requirePerm('coupon:*'), (req, res) => {
   var data = readData();
   if (!data.coupons) data.coupons = [];
-  data.coupons.push({ id: Date.now().toString(), code: req.body.code, type: req.body.type, value: parseFloat(req.body.value)||0, minAmount: parseFloat(req.body.minAmount)||0, maxUses: parseInt(req.body.maxUses)||99999, useCount: 0, expiresAt: req.body.expiresAt, createdAt: new Date().toISOString() });
+  data.coupons.push({ id: Date.now().toString(), name: req.body.name||'', code: req.body.code.toUpperCase(), type: req.body.type, value: parseFloat(req.body.value)||0, minAmount: parseFloat(req.body.minAmount)||0, maxUses: parseInt(req.body.maxUses)||99999, useCount: 0, expiresAt: req.body.expiresAt, createdAt: new Date().toISOString() });
   saveData(data);
   res.redirect('/coupons');
 });
@@ -7103,13 +7126,29 @@ app.post('/api/coupon/delete', requirePerm('coupon:*'), (req, res) => {
 // 校验优惠券 API
 app.post('/api/coupon/validate', requireAuth, (req, res) => {
   const data = readData();
-  var coupon = (data.coupons||[]).find(function(c){return c.code === req.body.code});
+  var coupon = (data.coupons||[]).find(function(c){return c.code === (req.body.code||'').toUpperCase()});
   if (!coupon) return res.json({valid:false, message:'优惠码不存在'});
   if (new Date(coupon.expiresAt) < new Date()) return res.json({valid:false, message:'优惠码已过期'});
   if ((coupon.useCount||0) >= (coupon.maxUses||99999)) return res.json({valid:false, message:'优惠码已达使用上限'});
   if ((parseFloat(req.body.amount)||0) < (coupon.minAmount||0)) return res.json({valid:false, message:'未达到最低消费 ¥'+(coupon.minAmount||0)});
   var discount = coupon.type === 'fixed' ? coupon.value : (parseFloat(req.body.amount)||0) * coupon.value / 100;
-  res.json({valid:true, discount: discount, message:'优惠 ¥'+discount.toFixed(2)});
+  res.json({valid:true, discount: discount.toFixed(2), message:'优惠 ¥'+discount.toFixed(2)+' 可用'});
+});
+
+// 使用优惠券（增加使用次数）
+app.post('/api/coupon/use', requireAuth, (req, res) => {
+  const data = readData();
+  var coupon = (data.coupons||[]).find(function(c){return c.code === (req.body.code||'').toUpperCase()});
+  if (!coupon) return res.json({message:'优惠码不存在'});
+  if (new Date(coupon.expiresAt) < new Date()) return res.json({message:'优惠码已过期'});
+  if ((coupon.useCount||0) >= (coupon.maxUses||99999)) return res.json({message:'已达使用上限'});
+  coupon.useCount = (coupon.useCount||0) + 1;
+  // 记录使用日志
+  if (!coupon.useLog) coupon.useLog = [];
+  coupon.useLog.push({ usedBy: req.session.user.name, usedAt: new Date().toISOString() });
+  saveData(data);
+  logAction(req.session.user.name, '核销优惠券', coupon.code+' '+coupon.name);
+  res.json({message:'核销成功！优惠码 '+coupon.code+' 已使用'});
 });
 
 // ===== 4. 回访管理 =====

@@ -1483,8 +1483,39 @@ app.post('/order/create', requireAuth, upload.array('faultImages', 10), (req, re
       }
     } catch(e) { console.error('[优惠券] 自动核销失败:', e.message); }
   }
-  }).join('') || '<tr><td colspan="5" class="text-center py-6 text-slate-400">暂无核销记录</td></tr>';
-  var logSection = '<div class="bg-white rounded-xl border overflow-hidden mt-4"><div class="px-4 py-3 border-b bg-slate-50 flex justify-between items-center"><h3 class="text-sm font-semibold">📋 核销明细</h3><span class="text-xs text-slate-400">共 '+logs.length+' 条</span></div><div class="overflow-x-auto"><table class="w-full"><thead><tr class="text-xs text-slate-500"><th class="px-3 py-2 text-left">优惠码</th><th class="px-3 py-2 text-left">类型</th><th class="px-3 py-2 text-left">核销内容</th><th class="px-3 py-2 text-left">操作人</th><th class="px-3 py-2 text-left">时间</th></tr></thead><tbody>'+logRows+'</tbody></table></div></div>';
+});
+
+// ========== 优惠券管理页面 ==========
+app.get('/coupons', requirePerm('coupon:*'), (req, res) => {
+  const data = readData();
+  var coupons = data.coupons || [];
+  
+  // 统计
+  var totalCoupons = coupons.length;
+  var usedCount = coupons.reduce(function(s,c){return s+(c.useCount||0)},0);
+  var totalDiscount = coupons.reduce(function(s,c){return s+(c.totalDiscount||0)},0);
+  var stats = '<div class="grid grid-cols-3 gap-4 mb-4"><div class="bg-white rounded-xl border p-4 text-center"><div class="text-2xl font-bold text-blue-600">'+totalCoupons+'</div><div class="text-xs text-slate-500">优惠券总数</div></div><div class="bg-white rounded-xl border p-4 text-center"><div class="text-2xl font-bold text-green-600">'+usedCount+'</div><div class="text-xs text-slate-500">累计使用</div></div><div class="bg-white rounded-xl border p-4 text-center"><div class="text-2xl font-bold text-purple-600">¥'+(totalDiscount||0).toFixed(0)+'</div><div class="text-xs text-slate-500">累计优惠</div></div></div>';
+
+  // 核销明细
+  var logs = [];
+  coupons.forEach(function(c){
+    if (Array.isArray(c.useLog)) {
+      c.useLog.forEach(function(l){
+        logs.push({ code: c.code, name: c.name, type: l.type, value: l.value, usedBy: l.usedBy, usedAt: l.usedAt, discount: l.discount, orderNo: l.orderNo });
+      });
+    }
+  });
+  logs.sort(function(a,b){return new Date(b.usedAt) - new Date(a.usedAt)});
+  // 限制显示条数
+  var maxLogs = 200;
+  logs = logs.slice(0, maxLogs);
+  var logRows = logs.map(function(l){
+    var typeLabel = l.type === 'free' ? '免费服务' : l.type === 'discount' ? '金额抵扣' : '抵扣';
+    var valueLabel = l.type === 'free' ? (l.value||1)+'次' : l.type === 'fixed' ? '¥'+(l.discount||0).toFixed(2) : (l.discount||0).toFixed(2)+'元';
+    var orderLink = l.orderNo ? '<a href="/orders?keyword='+l.orderNo+'" class="text-blue-600 hover:underline" target="_blank">'+l.orderNo+'</a>' : '-';
+    return '<tr class="border-b text-sm hover:bg-slate-50"><td class="px-3 py-2 font-mono text-xs">'+sanitize(l.code)+'</td><td class="px-3 py-2"><span class="text-xs '+(l.type==='free'?'text-green-600':'text-purple-600')+'">'+typeLabel+'</span></td><td class="px-3 py-2">'+valueLabel+'</td><td class="px-3 py-2">'+orderLink+'</td><td class="px-3 py-2 text-xs text-slate-500">'+l.usedBy+'</td><td class="px-3 py-2 text-xs text-slate-500">'+new Date(l.usedAt).toLocaleString('zh-CN')+'</td></tr>';
+  }).join('') || '<tr><td colspan="6" class="text-center py-6 text-slate-400">暂无核销记录</td></tr>';
+  var logSection = '<div class="bg-white rounded-xl border overflow-hidden mt-4"><div class="px-4 py-3 border-b bg-slate-50 flex justify-between items-center"><h3 class="text-sm font-semibold">核销明细</h3><span class="text-xs text-slate-400">共 '+logs.length+' 条</span></div><div class="overflow-x-auto"><table class="w-full"><thead><tr class="text-xs text-slate-500"><th class="px-3 py-2 text-left">优惠码</th><th class="px-3 py-2 text-left">类型</th><th class="px-3 py-2 text-left">核销内容</th><th class="px-3 py-2 text-left">关联工单</th><th class="px-3 py-2 text-left">操作人</th><th class="px-3 py-2 text-left">时间</th></tr></thead><tbody>'+logRows+'</tbody></table></div></div>';
 
   var rows = coupons.sort(function(a,b){return new Date(b.createdAt) - new Date(a.createdAt)}).map(function(c){
     var nm = c.name ? '<div class="text-xs text-slate-400">'+sanitize(c.name)+'</div>' : '';
@@ -1710,6 +1741,1247 @@ app.get('/api/export-csv', requireAuth, (req, res) => {
   res.setHeader('Content-Disposition','attachment; filename=维修报表.csv');
   res.send(csv);
 });
+
+// ========== 工单详情 ==========
+app.get('/order/:id', requireAuth, (req, res) => {
+  const data = readData();
+  const order = data.orders.find(o => o.id === req.params.id) || (data.deliveries||[]).find(o => o.id === req.params.id);
+  if (!order) return res.send(html('错误','<div class="text-center py-12"><h2 class="text-xl font-bold">工单不存在</h2><a href="/orders" class="text-blue-600 mt-4 inline-block">返回列表</a></div>', req.session.user));
+
+  const techOpts = data.technicians.map(t => `<option value="${t.name}" ${order.technician===t.name?'selected':''}>${t.name}</option>`).join('');
+  const partOpts = data.parts.map(p => `<option value="${p.id}">${p.name}${p.brand?' ['+p.brand+']':''} (${p.spec||''}) - ¥${p.unitPrice} / 库存:${p.quantity}</option>`).join('');
+  const sm = {'待处理':'bg-orange-100 text-orange-700','维修中':'bg-blue-100 text-blue-700','已完成':'bg-green-100 text-green-700','未支付':'bg-red-100 text-red-700','已取消':'bg-gray-100 text-gray-500'};
+  const timeline = renderTimeline(order.timeline);
+  const adminPartsRows = (order.partsList||[]).map((p,i) => `<tr>
+    <td style="padding:6px 8px;text-align:center;border-bottom:1px solid #eee;font-size:13px">${i+1}</td>
+    <td style="padding:6px 8px;border-bottom:1px solid #eee;font-size:13px">${p.name}</td>
+    <td style="padding:6px 8px;text-align:center;color:#666;border-bottom:1px solid #eee;font-size:13px">${p.brand||'-'}</td>
+    <td style="padding:6px 8px;text-align:center;color:#666;border-bottom:1px solid #eee;font-size:13px">${p.spec||'-'}</td>
+    <td style="padding:6px 8px;text-align:center;color:#2563eb;border-bottom:1px solid #eee;font-size:12px;font-family:monospace">${p.serialNumber||'-'}</td>
+    <td style="padding:6px 8px;text-align:center;border-bottom:1px solid #eee;font-size:13px">${parseInt(p.quantity)||0}</td>
+    <td style="padding:6px 8px;text-align:right;border-bottom:1px solid #eee;font-size:13px">¥${(parseFloat(p.unitPrice)||0).toFixed(2)}</td>
+    <td style="padding:6px 8px;text-align:right;border-bottom:1px solid #eee;font-size:13px;font-weight:600">¥${((parseInt(p.quantity)||0)*(parseFloat(p.unitPrice)||0)).toFixed(2)}</td>
+    <td style="padding:6px 8px;text-align:center;border-bottom:1px solid #eee"><a href="/order/${order.id}/remove-part/${i}" class="text-red-500 text-xs hover:text-red-700 no-print" onclick="return confirm('确认移除该配件？')">移除</a></td>
+  </tr>`).join('');
+  const payColor = order.paymentStatus==='已支付'?'#16a34a':order.paymentStatus==='待支付'?'#d97706':'#dc2626';
+  const hasParts = (order.partsList||[]).length > 0;
+
+  res.send(html('工单详情', `
+  <div class="max-w-6xl mx-auto${order.orderType === 'delivery' ? ' is-delivery-order' : ''}">
+  <style>.is-delivery-order .repair-only{display:none!important}</style>
+    <div class="flex justify-between mb-6">
+      <div class="flex items-center gap-3"><a href="${order.orderType === 'delivery' ? '/deliveries' : '/orders'}" class="text-slate-400 hover:text-slate-600">&larr;</a><div><h1 class="text-2xl font-bold">${order.orderType === 'delivery' ? '送货单详情' : '工单详情'}</h1><p class="text-slate-500 text-sm">${order.orderNo}</p></div></div>
+      <div class="flex gap-2 no-print">
+        ${order.orderType !== 'delivery' ? '<a href="/order/'+order.id+'/edit" class="px-3 py-2 border border-blue-300 text-blue-600 rounded-lg text-sm hover:bg-blue-50">编辑</a>' : ''}
+        ${order.orderType !== 'delivery' ? '<a href="/order/'+order.id+'/print" target="_blank" class="px-3 py-2 border rounded-lg text-sm hover:bg-slate-50">打印</a><a href="/order/'+order.id+'/receipt-print" target="_blank" class="px-3 py-2 border rounded-lg text-sm hover:bg-purple-50 text-purple-600">小票</a><button onclick="shareOrder(\''+order.id+'\')" class="px-3 py-2 border rounded-lg text-sm hover:bg-sky-50 text-sky-600 cursor-pointer">分享进度</button>' : ''}
+        ${order.orderType !== 'delivery' ? '<a href="/api/export/order/'+order.id+'/xlsx" class="px-3 py-2 bg-green-600 text-white rounded-lg text-sm hover:bg-green-500">导出 Excel</a>' : ''}
+        ${order.orderType !== 'delivery' ? '<a href="/api/export/order/'+order.id+'/pdf" target="_blank" class="px-3 py-2 bg-blue-600 text-white rounded-lg text-sm hover:bg-blue-500">导出 PDF</a>' : ''}
+        <a href="/order/${order.id}/delete" class="px-3 py-2 bg-red-500 text-white rounded-lg text-sm" onclick="return confirm('确认删除？')">删除</a>
+      </div>
+    </div>
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <div class="lg:col-span-2 space-y-6">
+        <div class="bg-white rounded-xl border p-6">
+          <div class="grid grid-cols-3 gap-4 text-sm">
+            <div><span class="text-slate-500">客户:</span> ${order.customerName}</div>
+            <div><span class="text-slate-500">电话:</span> ${order.customerPhone}</div>
+            <div><span class="text-slate-500">设备:</span> ${order.deviceType||'-'} ${order.deviceModel||''}</div>
+            <div><span class="text-slate-500">维修类型:</span> ${order.repairType||'-'}</div>
+            <div><span class="text-slate-500">紧急程度:</span> ${order.urgency === '特急' ? '<span class="text-red-600 font-semibold">' + String.fromCodePoint(0x1F534) + ' 特急</span>' : order.urgency === '紧急' ? '<span class="text-orange-600 font-semibold">' + String.fromCodePoint(0x1F7E0) + ' 紧急</span>' : '<span class="text-slate-500">普通</span>'}</div>
+            <div><span class="text-slate-500">师傅:</span> ${order.technician||'未指派'}</div>
+            <div><span class="text-slate-500">创建时间:</span> ${new Date(order.createdAt).toLocaleString('zh-CN')}</div>
+            ${order.completedAt ? '<div><span class="text-slate-500">完成时间:</span> '+new Date(order.completedAt).toLocaleString('zh-CN')+'</div>' : ''}
+            <div><span class="text-slate-500">支付方式:</span> <span class="font-medium text-blue-600">${order.paymentMethod||'微信'}</span></div>
+            <div><span class="text-slate-500">支付状态:</span> <span class="font-medium ${order.paymentStatus==='已支付'?'text-green-600':order.paymentStatus==='待支付'?'text-amber-600':'text-red-600'}">${order.paymentStatus||'未支付'}</span></div>
+            ${order.warrantyEndDate ? (function(){ var wd=new Date(order.warrantyEndDate); var now=new Date(); var inWarranty=wd>now; return '<div><span class="text-slate-500">保修状态:</span> <span class="font-medium '+(inWarranty?'text-green-600':'text-red-600')+'">'+(inWarranty?'保修中（至 '+wd.toLocaleDateString('zh-CN')+'）':'已过保（'+wd.toLocaleDateString('zh-CN')+'到期）')+'</span>'+(req.session.user.role==='admin'?' <button onclick="showWarrantyEdit()" class="text-blue-500 text-xs hover:underline ml-1">修改</button>':'')+'</div>'; })() : (req.session.user.role==='admin'?'<div><span class="text-slate-500">保修状态:</span> <span class="text-slate-400">未设置 <button onclick="showWarrantyEdit()" class="text-blue-500 text-xs hover:underline ml-1">设置</button></span></div>':'')}
+          </div>
+          ${order.devicePassword ? '<div class="mt-3 p-3 bg-yellow-50 border border-yellow-200 rounded-lg text-sm"><span class="font-medium text-yellow-700">电脑密码：</span><span class="bg-yellow-100 px-2 py-0.5 rounded">'+order.devicePassword+'</span></div>' : ''}
+        </div>
+        <div class="bg-white rounded-xl border p-6 repair-only">
+          <p class="text-sm whitespace-pre-wrap">${order.faultDescription||'无描述'}</p>
+          ${order.faultPhotos&&order.faultPhotos.length > 0 ? order.faultPhotos.map((p, pi) => p.startsWith('/uploads/')
+            ? '<div class="relative group inline-block"><a href="'+p+'" target="_blank"><img src="'+p+'" class="w-24 h-24 object-cover rounded-lg border hover:opacity-80 transition cursor-pointer" onerror="this.style.display=\'none\'"></a><a href="/order/' + order.id + '/delete-photo/'+pi+'" class="absolute -top-2 -right-2 w-5 h-5 bg-red-500 text-white text-xs rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 transition hover:bg-red-600" onclick="return confirm(\'确认删除此照片？\')" title="删除">×</a></div>'
+            : '<div class="relative group inline-block"><a href="'+p+'" target="_blank" class="text-xs text-blue-600 hover:text-blue-500 underline block p-2 border rounded">'+(p.length>20 ? p.substring(0,20)+'..' : p)+'</a><a href="/order/' + order.id + '/delete-photo/'+pi+'" class="absolute -top-2 -right-2 w-5 h-5 bg-red-500 text-white text-xs rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 transition hover:bg-red-600" onclick="return confirm(\'确认删除此照片？\')" title="删除">×</a></div>'
+          ).join('') : ''}
+          <div class="mt-3">
+            ${order.notes ? '<div class="p-3 bg-blue-50 border border-blue-200 rounded-lg text-sm"><div class="flex justify-between items-start"><div><span class="font-medium text-blue-700">备注：</span><span class="text-blue-800 whitespace-pre-wrap">'+order.notes+'</span></div><button onclick="editNotes()" class="text-blue-500 hover:text-blue-700 text-xs ml-2 flex-shrink-0">修改</button></div></div>' : '<div class="text-sm text-slate-400 italic">暂无备注 <button onclick="editNotes()" class="text-blue-500 hover:text-blue-700 text-xs ml-1">添加备注</button></div>'}
+            <div id="notesEditForm" class="hidden mt-2">
+              <form method="POST" action="/order/${order.id}/update-notes" class="space-y-2">
+                <textarea name="notes" rows="3" class="w-full border rounded-lg px-3 py-2 text-sm">${order.notes||''}</textarea>
+                <div class="flex gap-2">
+                  <button type="submit" class="px-3 py-1.5 bg-blue-600 text-white rounded text-xs hover:bg-blue-500">保存</button>
+                  <button type="button" onclick="cancelNotesEdit()" class="px-3 py-1.5 border rounded text-xs text-slate-600 hover:bg-slate-50">取消</button>
+                </div>
+              </form>
+            </div>
+          </div>
+          <div class="mt-3 pt-3 border-t">
+            <form method="POST" action="/order/${order.id}/upload-photos" enctype="multipart/form-data" id="uploadForm">
+              <input type="file" name="faultImages" multiple accept="image/*" id="detailFileInput" style="display:none" onchange="document.getElementById('uploadForm').submit()">
+              <button type="button" onclick="document.getElementById('detailFileInput').click()" class="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded text-xs transition">+ 上传照片</button>
+              <span class="text-xs text-slate-400 ml-2">添加故障照片</span>
+            </form>
+          </div>
+        </div>
+        <div class="bg-white rounded-xl border p-6 repair-only">
+          <h2 class="font-semibold mb-3">配件费用</h2>
+          <table class="w-full text-sm"><thead><tr class="text-left text-slate-500 bg-slate-50"><th class="px-2 py-2 w-8">#</th><th class="px-2 py-2">名称</th><th class="px-2 py-2">品牌</th><th class="px-2 py-2">规格</th><th class="px-2 py-2">SN码</th><th class="px-2 py-2">数量</th><th class="px-2 py-2">单价</th><th class="px-2 py-2">小计</th><th class="px-2 py-2">操作</th></tr></thead><tbody>${adminPartsRows}<tr class="border-t"><td colspan="6" class="px-3 py-2 text-right font-medium">配件费合计</td><td class="px-3 py-2 font-medium">¥${(order.partsCost||0).toFixed(2)}</td><td colspan="2"></td></tr><tr><td colspan="6" class="px-3 py-2 text-right">人工费</td><td class="px-3 py-2">¥${(order.laborFee||0).toFixed(2)}</td><td colspan="2"></td></tr>${order.useCustomPrice ? '<tr><td colspan="6" class="px-3 py-2 text-right text-amber-600 text-xs">自定义总价覆盖</td><td class="px-3 py-2"></td><td colspan="2"></td></tr>' : ''}<tr class="font-bold text-lg"><td colspan="6" class="px-3 py-2 text-right">合计</td><td class="px-3 py-2 text-blue-600">¥${(order.totalFee||0).toFixed(2)}</td><td colspan="2"></td></tr>${order.couponDiscount ? '<tr><td colspan="6" class="px-3 py-2 text-right text-purple-600 text-xs">优惠券抵扣</td><td class="px-3 py-2 text-purple-600">-¥'+(order.couponDiscount||0).toFixed(2)+'</td><td colspan="2"></td></tr><tr><td colspan="8" class="px-3 py-2 text-right text-xs text-slate-400">优惠码: '+(order.couponCode||'-')+'</td></tr>' : ''}<tr><td colspan="6" class="px-3 py-2 text-right text-slate-500 text-xs">支付方式</td><td class="px-3 py-2 text-xs font-medium text-blue-600">${order.paymentMethod||'微信'}</td><td colspan="2"></td></tr><tr><td colspan="6" class="px-3 py-2 text-right text-slate-500 text-xs">支付状态</td><td class="px-3 py-2 text-xs font-medium ${order.paymentStatus==='已支付'?'text-green-600':order.paymentStatus==='待支付'?'text-amber-600':'text-red-600'}">${order.paymentStatus||'未支付'}</td><td colspan="2"></td></tr></tbody></table>
+          <div class="mt-4 pt-3 border-t space-y-3">
+            <!-- 选择已有配件 -->
+            <form method="POST" action="/order/${order.id}/add-part" class="flex gap-2 items-end">
+              <div class="flex-1"><label class="block text-xs text-slate-500 mb-1">选择已有配件</label><select name="partId" class="border rounded px-2 py-1.5 text-sm w-full"><option value="">选择...</option>${partOpts}</select></div>
+              <div><label class="block text-xs text-slate-500 mb-1">数量</label><input type="number" name="quantity" value="1" min="1" class="border rounded px-2 py-1.5 text-sm w-16"></div>
+              <button type="submit" class="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded text-xs">添加工单</button>
+            </form>
+            <!-- 自定义添加 -->
+            <details class="group">
+              <summary class="text-xs text-blue-600 cursor-pointer hover:text-blue-500 font-medium">+ 自定义添加新配件</summary>
+              <form method="POST" action="/order/${order.id}/add-part" class="flex gap-2 items-end mt-2">
+                <div><label class="block text-xs text-slate-500 mb-1">名称</label><input type="text" name="partName" class="border rounded px-2 py-1.5 text-sm w-28" placeholder="名称"></div>
+                <div><label class="block text-xs text-slate-500 mb-1">规格</label><input type="text" name="partSpec" class="border rounded px-2 py-1.5 text-sm w-24" placeholder="规格"></div>
+                <div><label class="block text-xs text-slate-500 mb-1">SN码</label><input type="text" name="partSN" class="border rounded px-2 py-1.5 text-sm w-28" placeholder="选填"></div>
+                <div><label class="block text-xs text-slate-500 mb-1">数量</label><input type="number" name="quantity" value="1" min="1" class="border rounded px-2 py-1.5 text-sm w-16"></div>
+                <div><label class="block text-xs text-slate-500 mb-1">单价</label><input type="number" name="unitPrice" step="0.01" class="border rounded px-2 py-1.5 text-sm w-20" placeholder="0"></div>
+                <button type="submit" class="px-3 py-1.5 bg-green-600 hover:bg-green-500 text-white rounded text-xs">添加</button>
+              </form>
+            </details>
+          </div>
+        </div>
+        <div class="bg-white rounded-xl border p-6 repair-only"><h2 class="font-semibold mb-4">处理时间线</h2><div class="space-y-0">${timeline}</div></div>
+      </div>
+      <div class="space-y-6 no-print">
+        <div class="bg-white rounded-xl border p-6 repair-only">
+          <h2 class="font-semibold mb-3">操作</h2>
+          <form method="POST" action="/order/${order.id}/update" class="space-y-3">
+            <div><label class="block text-sm mb-1">更新状态</label><select name="status" class="w-full border rounded-lg px-3 py-2 text-sm"><option value="">保持当前</option><option value="待处理">待处理</option><option value="维修中">维修中</option><option value="已完成">已完成</option><option value="已取消">已取消</option></select></div>
+            <div><label class="block text-sm mb-1">备注</label><textarea name="notes" rows="2" class="w-full border rounded-lg px-3 py-2 text-sm"></textarea></div>
+            <button type="submit" class="w-full py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-sm">更新工单</button>
+          </form>
+        </div>
+        <div class="bg-white rounded-xl border p-6 repair-only"><h2 class="font-semibold mb-3">费用与支付</h2>
+          <form method="POST" action="/order/${order.id}/update-payment" class="space-y-3">
+            <div><label class="block text-sm mb-1">支付方式</label><select name="paymentMethod" class="w-full border rounded-lg px-3 py-2 text-sm"><option value="现金" ${order.paymentMethod==='现金'?'selected':''}>现金</option><option value="微信" ${(!order.paymentMethod||order.paymentMethod==='微信')?'selected':''}>微信</option><option value="支付宝" ${order.paymentMethod==='支付宝'?'selected':''}>支付宝</option><option value="银行卡" ${order.paymentMethod==='银行卡'?'selected':''}>银行卡</option><option value="对公转账" ${order.paymentMethod==='对公转账'?'selected':''}>对公转账</option><option value="月结" ${order.paymentMethod==='月结'?'selected':''}>月结</option><option value="其他" ${order.paymentMethod==='其他'?'selected':''}>其他</option></select></div>
+            <div><label class="block text-sm mb-1">支付状态</label><select name="paymentStatus" class="w-full border rounded-lg px-3 py-2 text-sm"><option value="未支付" ${order.paymentStatus==='未支付'?'selected':''}>未支付</option><option value="待支付" ${order.paymentStatus==='待支付'?'selected':''}>待支付</option><option value="已支付" ${(!order.paymentStatus||order.paymentStatus==='已支付')?'selected':''}>已支付</option></select></div>
+            <div><label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" name="useCustomPrice" value="1" ${order.useCustomPrice?'checked':''} onchange="document.getElementById('cpInp').style.display=this.checked?'block':'none'"> <span class="text-sm text-slate-700">自定义总价</span></label></div>
+            <div id="cpInp" style="${order.useCustomPrice?'':'display:none'}"><label class="block text-sm mb-1">总价 (元)</label><input type="number" name="customTotalPrice" step="0.01" min="0" value="${order.customTotalPrice||order.totalFee||0}" class="w-full border rounded-lg px-3 py-2 text-sm"></div>
+            <button type="submit" class="w-full py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-sm">保存费用设置</button>
+          </form>
+        </div>
+        <div class="bg-white rounded-xl border p-6 repair-only"><h2 class="font-semibold mb-3">转让工单</h2>
+          <form method="POST" action="/order/${order.id}/transfer" class="space-y-3">
+            <select name="technician" class="w-full border rounded-lg px-3 py-2 text-sm"><option value="">选择师傅</option>${techOpts}</select>
+            <button type="submit" class="w-full py-2 bg-amber-500 hover:bg-amber-400 text-white rounded-lg text-sm">确认转让</button>
+          </form>
+        </div>
+        <div class="bg-white rounded-xl border p-6">
+          <h2 class="font-semibold mb-3">送货管理</h2>
+          ${order.delivery ? '<div class="mb-3 p-3 rounded-lg '+((order.delivery.status||'pending')==='completed'?'bg-green-50 border border-green-200':'bg-blue-50 border border-blue-200')+'"><div class="text-xs space-y-1"><div><span class="text-slate-500">送货师傅:</span> '+(order.delivery.technician||'-')+'</div><div><span class="text-slate-500">送货时间:</span> '+(order.delivery.time?new Date(order.delivery.time).toLocaleString('zh-CN'):'-')+'</div><div><span class="text-slate-500">地址:</span> '+(order.delivery.address||'-')+'</div><div><span class="text-slate-500">电话:</span> '+(order.delivery.phone||'-')+'</div><div><span class="text-slate-500">货物:</span> '+(order.delivery.items||'-')+'</div><div><span class="text-slate-500">备注:</span> '+(order.delivery.note||'-')+'</div><div><span class="text-slate-500">状态:</span> '+(order.delivery.status==='completed'?'<span class="text-green-600 font-medium">已送达</span>':order.delivery.status==='shipped'?'<span class="text-blue-600 font-medium">送货中</span>':'<span class="text-orange-600 font-medium">待送货</span>')+'</div></div><div class="flex gap-2 mt-2">'+(order.delivery.status!=='completed'?'<button onclick="completeDelivery(\''+order.id+'\')" class="px-3 py-1 bg-green-600 text-white rounded text-xs hover:bg-green-500">标记已送达</button>':'')+'<a href="/order/'+order.id+'/delivery-print" target="_blank" class="px-3 py-1 bg-blue-600 text-white rounded text-xs hover:bg-blue-500">📄 打印送货单</a></div></div>' : ''}
+          <details ${!order.delivery ? 'open' : ''} class="group"><summary class="text-sm text-blue-600 cursor-pointer font-medium">${order.delivery?'修改送货信息':'设置送货信息'}</summary>
+          <datalist id="techList">${techOpts}</datalist>
+          <form method="POST" action="/order/${order.id}/set-delivery" class="space-y-3 mt-3">
+            <div class="grid grid-cols-2 gap-3">
+              <div><label class="block text-xs text-slate-500 mb-1">送货师傅</label><input type="text" name="deliveryTech" value="${order.delivery?order.delivery.technician:''}" class="w-full border rounded px-2 py-1.5 text-sm" list="techList"></div>
+              <div><label class="block text-xs text-slate-500 mb-1">送货时间</label><input type="datetime-local" name="deliveryTime" value="${order.delivery&&order.delivery.time?new Date(order.delivery.time).toISOString().slice(0,16):''}" class="w-full border rounded px-2 py-1.5 text-sm"></div>
+              <div class="col-span-2"><label class="block text-xs text-slate-500 mb-1">送货地址</label><input type="text" name="deliveryAddress" value="${order.delivery?order.delivery.address:''}" class="w-full border rounded px-2 py-1.5 text-sm"></div>
+              <div><label class="block text-xs text-slate-500 mb-1">联系电话</label><input type="text" name="deliveryPhone" value="${order.delivery?order.delivery.phone:order.customerPhone}" class="w-full border rounded px-2 py-1.5 text-sm"></div>
+              <div><label class="block text-xs text-slate-500 mb-1">送货提醒时间</label><input type="datetime-local" name="deliveryRemindAt" value="${order.delivery&&order.delivery.remindAt?new Date(order.delivery.remindAt).toISOString().slice(0,16):''}" class="w-full border rounded px-2 py-1.5 text-sm"></div>
+              <div class="col-span-2"><label class="block text-xs text-slate-500 mb-1">货物清单</label><div id="delItemListOrder">${renderItems(order.delivery?order.delivery.items:"")}</div><button type="button" onclick="addDelItemOrder()" class="mt-2 text-xs text-blue-600 hover:text-blue-500">+ 添加物品</button><input type="hidden" name="deliveryItems" id="deliveryItemsInputOrder" value="${(order.delivery?order.delivery.items:'').replace(/"/g,'&quot;')}"></div>
+              <div class="col-span-2"><label class="block text-xs text-slate-500 mb-1">备注</label><input type="text" name="deliveryNote" value="${order.delivery?order.delivery.note:''}" placeholder="送货注意事项" class="w-full border rounded px-2 py-1.5 text-sm"></div>
+            </div>
+            <div class="flex gap-2">
+              <button type="submit" class="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded text-xs">保存送货信息</button>
+              <select name="deliveryStatus" class="border rounded px-2 py-1.5 text-xs">
+                <option value="pending" ${order.delivery&&order.delivery.status==='pending'?'selected':''}>待送货</option>
+                <option value="shipped" ${order.delivery&&order.delivery.status==='shipped'?'selected':''}>送货中</option>
+                <option value="completed" ${order.delivery&&order.delivery.status==='completed'?'selected':''}>已送达</option>
+              </select>
+            </div>
+          </form>
+          </details>
+        </div>
+        <div class="bg-white rounded-xl border p-6 repair-only"><h2 class="font-semibold mb-3">服务评价</h2>
+          ${order.rating > 0 ? '<div class="text-center"><span class="text-yellow-500 text-2xl">'+'★'.repeat(order.rating)+'☆'.repeat(5-order.rating)+'</span><p class="text-sm text-slate-500 mt-1">"'+order.ratingNote+'"</p></div>' : '<form method="POST" action="/order/'+order.id+'/rate" class="space-y-3"><select name="rating" class="w-full border rounded-lg px-3 py-2 text-sm"><option value="5">5星 - 非常满意</option><option value="4">4星 - 满意</option><option value="3">3星 - 一般</option><option value="2">2星 - 不满意</option><option value="1">1星 - 非常不满意</option></select><textarea name="ratingNote" rows="2" class="w-full border rounded-lg px-3 py-2 text-sm" placeholder="评价内容..."></textarea><button type="submit" class="w-full py-2 bg-yellow-500 hover:bg-yellow-400 text-white rounded-lg text-sm">提交评价</button></form>'}
+        </div>
+      </div>
+    </div>
+  </div>
+  <script>function editNotes(){document.getElementById('notesEditForm').classList.remove('hidden')}function cancelNotesEdit(){document.getElementById('notesEditForm').classList.add('hidden')}function showWarrantyEdit(){document.getElementById('warrantyModal').classList.remove('hidden')}function closeWarrantyEdit(){document.getElementById('warrantyModal').classList.add('hidden')}function completeDelivery(id){if(!confirm('确认标记为已送达？'))return;fetch('/api/delivery/complete',{method:'POST',headers:{'Content-Type':'application/json','x-csrf-token':getCsrfToken()},body:JSON.stringify({id:id})}).then(function(r){return r.json()}).then(function(d){if(d.ok)location.reload()})}
+  function shareOrder(id){fetch('/api/order/share-token',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:id})}).then(r=>r.json()).then(d=>{if(d.token){var url=location.origin+'/track/'+d.token;if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(url).then(function(){alert('分享链接已复制:\n'+url)}).catch(function(){prompt('请复制链接发给客户:',url)})}else{prompt('请复制链接发给客户:',url)}}else{alert(d.error||'生成失败')}})}</script>
+  <div id="warrantyModal" class="hidden fixed inset-0 bg-black/30 flex items-center justify-center z-50" onclick="if(event.target===this)closeWarrantyEdit()"><div class="bg-white rounded-xl p-6 w-96 shadow-xl" onclick="event.stopPropagation()"><h3 class="font-semibold mb-1">设置保修截止日期</h3><p class="text-xs text-slate-400 mb-4">可单独修改此工单的保修期限</p><form method="POST" action="/order/${order.id}/set-warranty" class="space-y-3"><div><label class="block text-xs text-slate-500 mb-1">保修截止日期</label><input type="date" name="warrantyEndDate" value="${order.warrantyEndDate ? new Date(order.warrantyEndDate).toISOString().slice(0,10) : new Date(Date.now()+365*86400000).toISOString().slice(0,10)}" class="w-full border rounded-lg px-3 py-2 text-sm"></div><div><label class="block text-xs text-slate-500 mb-1">备注（选填）</label><input type="text" name="remark" class="w-full border rounded-lg px-3 py-2 text-sm" placeholder="如: 客户要求延长保修"></div><div class="flex gap-2 justify-end pt-2"><button type="button" onclick="closeWarrantyEdit()" class="px-4 py-2 border rounded-lg text-sm text-slate-600 hover:bg-slate-50">取消</button><button type="submit" class="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm hover:bg-blue-500">保存</button></div></form></div></div>
+  `, req.session.user));
+});
+
+// 生成工单分享令牌
+app.post('/api/order/share-token', requireAuth, (req, res) => {
+  const data = readData();
+  const order = data.orders.find(o => o.id === req.body.id);
+  if (!order) return res.json({error:'工单不存在'});
+  if (!order.shareToken) {
+    order.shareToken = Date.now().toString(36) + Math.random().toString(36).slice(2,8);
+    saveData(data);
+  }
+  res.json({token: order.shareToken});
+});
+
+
+
+// ========== 编辑工单 ==========
+app.get('/order/:id/edit', requireAuth, (req, res) => {
+  const data = readData();
+  const order = data.orders.find(o => o.id === req.params.id);
+  if (!order) return res.send('\u5de5\u5355\u4e0d\u5b58\u5728');
+  const { customerName, customerPhone, deviceType, deviceModel, devicePassword, repairType, urgency, faultDescription, faultPhotos, notes } = order;
+  // \u5df2\u5b8c\u6210\u7684\u5de5\u5355\u4ec5\u7ba1\u7406\u5458\u53ef\u7f16\u8f91
+  if (order.status === '\u5df2\u5b8c\u6210' && req.session.user.role !== 'admin')
+    return res.send(html('\u6743\u9650\u4e0d\u8db3', '<div class="text-center py-12"><h2>\u6743\u9650\u4e0d\u8db3</h2><p class="text-slate-500 mt-2">\u5df2\u5b8c\u6210\u7684\u5de5\u5355\u4ec5\u7ba1\u7406\u5458\u53ef\u4ee5\u7f16\u8f91</p><a href="/order/'+order.id+'" class="text-blue-600 mt-4 inline-block">\u8fd4\u56de\u8be6\u60c5</a></div>', req.session.user));
+  const photos = (faultPhotos||[]).join('\n');
+  const techOpts = data.technicians.map(t => '<option value="'+t.name+'" '+(order.technician===t.name?'selected':'')+'>'+t.name+'</option>').join('');
+  const deviceTypes = ['\u53f0\u5f0f\u7535\u8111','\u7b14\u8bb0\u672c\u7535\u8111','\u6253\u5370\u673a','\u663e\u793a\u5668','\u7f51\u7edc\u8bbe\u5907','\u76d1\u63a7\u8bbe\u5907','\u5176\u4ed6'];
+  const repairTypes = ['\u7535\u8111\u6545\u969c','\u6253\u5370\u673a','\u7f51\u7edc\u6545\u969c','\u76d1\u63a7\u6545\u969c','\u8f6f\u4ef6\u5b89\u88c5','\u6570\u636e\u6062\u590d','\u5176\u4ed6'];
+
+  res.send(html('\u7f16\u8f91\u5de5\u5355', `
+  <div class="max-w-4xl mx-auto${order.orderType === 'delivery' ? ' is-delivery-order' : ''}">
+  <style>.is-delivery-order .repair-only{display:none!important}</style>
+    <div class="flex justify-between mb-6"><div><h1 class="text-2xl font-bold">\u7f16\u8f91\u5de5\u5355</h1><p class="text-slate-500 text-sm">${order.orderNo}</p></div><a href="/order/${order.id}" class="text-sm text-blue-600">\u8fd4\u56de\u8be6\u60c5</a></div>
+    <form method="POST" action="/order/${order.id}/save" enctype="multipart/form-data" class="space-y-6">
+      <div class="bg-white rounded-xl border p-6">
+        <h2 class="font-semibold mb-4">\u5ba2\u6237\u4fe1\u606f</h2>
+        <div class="grid grid-cols-2 gap-4">
+          <div><label class="block text-sm font-medium mb-1">\u5ba2\u6237\u59d3\u540d *</label><input type="text" name="customerName" value="${customerName}" required class="w-full border rounded-lg px-3 py-2 text-sm"></div>
+          <div><label class="block text-sm font-medium mb-1">\u7535\u8bdd *</label><input type="text" name="customerPhone" value="${customerPhone}" required class="w-full border rounded-lg px-3 py-2 text-sm"></div>
+          <div class="repair-only"><label class="block text-sm font-medium mb-1">\u8bbe\u5907\u7c7b\u578b</label><select name="deviceType" class="w-full border rounded-lg px-3 py-2 text-sm">${deviceTypes.map(v => '<option value="'+v+'" '+(deviceType===v?'selected':'')+'>'+v+'</option>').join('')}</select></div>
+          <div class="repair-only"><label class="block text-sm font-medium mb-1">\u8bbe\u5907\u578b\u53f7</label><input type="text" name="deviceModel" value="${deviceModel||''}" class="w-full border rounded-lg px-3 py-2 text-sm"></div>
+          <div class="repair-only"><label class="block text-sm font-medium mb-1">\u8bbe\u5907\u5bc6\u7801</label><input type="text" name="devicePassword" value="${devicePassword||''}" class="w-full border rounded-lg px-3 py-2 text-sm"></div>
+        </div>
+      </div>
+      <div class="bg-white rounded-xl border p-6 repair-only">
+        <h2 class="font-semibold mb-4">\u7ef4\u4fee\u4fe1\u606f</h2>
+        <div class="grid grid-cols-3 gap-4">
+          <div><label class="block text-sm font-medium mb-1">\u7ef4\u4fee\u7c7b\u578b *</label><select name="repairType" class="w-full border rounded-lg px-3 py-2 text-sm">${repairTypes.map(v => '<option value="'+v+'" '+(repairType===v?'selected':'')+'>'+v+'</option>').join('')}</select></div>
+          <div><label class="block text-sm font-medium mb-1">\u7d27\u6025\u7a0b\u5ea6</label><select name="urgency" class="w-full border rounded-lg px-3 py-2 text-sm"><option value="\u666e\u901a" ${(!urgency||urgency==='\u666e\u901a')?'selected':''}>\u666e\u901a</option><option value="\u7d27\u6025" ${urgency==='\u7d27\u6025'?'selected':''}>\u7d27\u6025</option><option value="\u7279\u6025" ${urgency==='\u7279\u6025'?'selected':''}>\u7279\u6025</option></select></div>
+          <div><label class="block text-sm font-medium mb-1">\u6307\u6d3e\u5e08\u5085</label><select name="technician" class="w-full border rounded-lg px-3 py-2 text-sm"><option value="">\u6682\u4e0d\u6307\u6d3e</option>${techOpts}</select></div>
+        </div>
+        <div class="mt-4"><label class="block text-sm font-medium mb-1">\u6545\u969c\u63cf\u8ff0 *</label><textarea name="faultDescription" rows="4" required class="w-full border rounded-lg px-3 py-2 text-sm">${faultDescription||''}</textarea></div>
+        <div class="mt-4">
+          <label class="block text-sm font-medium mb-1">\u6545\u969c\u7167\u7247</label>
+          ${(order.faultPhotos||[]).length > 0 ? '<div class="flex flex-wrap gap-2 mb-2">'+order.faultPhotos.map(p => p.startsWith('/uploads/') ? '<img src="'+p+'" class="w-16 h-16 object-cover rounded border">' : '<a href="'+p+'" class="text-xs text-blue-600 underline">\u94fe\u63a5</a>').join('')+'</div>' : ''}
+          <div class="border-2 border-dashed border-slate-300 rounded-lg p-3 bg-slate-50 text-center">
+            <input type="file" name="faultImages" multiple accept="image/*" id="editFileInput" style="display:none">
+            <button type="button" onclick="document.getElementById('editFileInput').click()" class="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded text-xs transition">+ \u9009\u62e9\u7167\u7247</button>
+            <p class="text-xs text-slate-400 mt-1">\u6dfb\u52a0\u65b0\u7167\u7247\uff08\u4e0d\u4f1a\u8986\u76d6\u5df2\u6709\uff09</p>
+          </div>
+        </div>
+      </div>
+      <div class="bg-white rounded-xl border p-6"><h2 class="font-semibold mb-4">\u5907\u6ce8</h2><textarea name="notes" rows="3" class="w-full border rounded-lg px-3 py-2 text-sm">${notes||''}</textarea></div>
+      <div class="flex gap-3">
+        <button type="submit" class="px-6 py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-medium rounded-lg">\u4fdd\u5b58\u4fee\u6539</button>
+        <a href="/order/${order.id}" class="px-6 py-2.5 border border-slate-300 text-slate-700 rounded-lg hover:bg-slate-50">\u53d6\u6d88</a>
+      </div>
+    </form>
+  </div>`, req.session.user));
+});
+
+app.post('/order/:id/save', requireAuth, upload.array('faultImages', 10), (req, res) => {
+  const data = readData();
+  const order = data.orders.find(o => o.id === req.params.id);
+  if (!order) return res.redirect('/orders');
+  const { customerName, customerPhone, deviceType, deviceModel, devicePassword, repairType, urgency, faultDescription, faultPhotos, technician, notes } = req.body;
+  let changes = [];
+  if (customerName !== order.customerName) changes.push('\u5ba2\u6237\u540d: '+order.customerName+'\u2192'+customerName);
+  if (customerPhone !== order.customerPhone) changes.push('\u7535\u8bdd: '+order.customerPhone+'\u2192'+customerPhone);
+  if (deviceType !== order.deviceType) changes.push('\u8bbe\u5907: '+(order.deviceType||'-')+'\u2192'+(deviceType||'-'));
+  if (repairType !== order.repairType) changes.push('\u7ef4\u4fee\u7c7b\u578b: '+(order.repairType||'-')+'\u2192'+(repairType||'-'));
+  if (technician !== order.technician) changes.push('\u5e08\u5085: '+(order.technician||'\u65e0')+'\u2192'+(technician||'\u65e0'));
+  order.customerName = customerName;
+  order.customerPhone = customerPhone;
+  order.deviceType = deviceType || '';
+  order.deviceModel = deviceModel || '';
+  order.devicePassword = devicePassword || '';
+  order.repairType = repairType || '';
+  order.urgency = urgency || '\u666e\u901a';
+  order.faultDescription = faultDescription || '';
+  const existingPhotos = order.faultPhotos || [];
+  const urlPhotos = faultPhotos ? faultPhotos.split('\n').filter(p=>p.trim()).map(p=>p.trim()) : [];
+  const uploadedPhotos = (req.files||[]).map(f => '/uploads/' + f.filename);
+  order.faultPhotos = [...existingPhotos, ...uploadedPhotos, ...urlPhotos];
+  order.technician = technician || '';
+  order.notes = notes || '';
+  order.updatedAt = new Date().toISOString();
+  order.timeline.push({action: changes.length ? '\u7f16\u8f91\u5de5\u5355: '+changes.join('; ') : '\u7f16\u8f91\u5de5\u5355', operator: req.session.user.name, time: new Date().toISOString()});
+  saveData(data);
+  logAction(req.session.user.name, '编辑工单', '工单号:'+order.orderNo);
+  res.redirect('/order/'+order.id);
+});
+
+
+
+// ========== 工单操作路由 ==========
+app.post('/order/:id/update', requireAuth, (req, res) => {
+  const data = readData();
+  const order = data.orders.find(o => o.id === req.params.id);
+  if (!order) return res.redirect('/orders');
+  const { status, notes } = req.body;
+  if (status && order.status !== status) {
+    order.timeline.push({action:'状态变更: '+order.status+' → '+status,operator:req.session.user.name,time:new Date().toISOString()});
+    order.status = status;
+    if (status === '已完成') {
+      order.completedAt = new Date().toISOString();
+      const warrantyDays = parseInt(data.settings.warrantyMonths) || 365;
+      if (warrantyDays > 0) {
+        const wd = new Date(); wd.setDate(wd.getDate() + warrantyDays);
+        order.warrantyEndDate = wd.toISOString();
+        order.timeline.push({action:'保修期至: '+wd.toLocaleDateString('zh-CN'),operator:req.session.user.name,time:new Date().toISOString()});
+      }
+    } else {
+      if (order.completedAt) order.completedAt = '';
+      if (order.warrantyEndDate) order.warrantyEndDate = '';
+    }
+  }
+  if (notes && notes.trim()) {
+    order.notes = order.notes ? order.notes+'\n'+notes : notes;
+    order.timeline.push({action:'添加备注: '+notes.substring(0,30)+(notes.length>30?'...':''),operator:req.session.user.name,time:new Date().toISOString()});
+  }
+  order.updatedAt = new Date().toISOString();
+  // ===== 会员积分：工单完成自动累积 =====
+  if (status === '已完成' && order.status !== '已完成') {
+    var pointsRate = data.settings.pointsRate || 1;
+    var pts = Math.floor((order.totalFee||0) / pointsRate);
+    if (pts > 0) {
+      var cust = data.customers.find(function(c){return c.phone === order.customerPhone});
+      if (cust) {
+        if (!cust.points) cust.points = 0;
+        if (!cust.pointsHistory) cust.pointsHistory = [];
+        cust.points += pts;
+        cust.pointsHistory.push({action: '工单完成: #'+order.orderNo, points: pts, time: new Date().toISOString()});
+        var lv = data.settings.memberLevels || {bronze:0,silver:500,gold:2000,diamond:5000};
+        var beforeSpent = (cust.totalSpent||0) - (order.totalFee||0);
+        var oldL = beforeSpent >= lv.diamond ? 'diamond' : beforeSpent >= lv.gold ? 'gold' : beforeSpent >= lv.silver ? 'silver' : 'bronze';
+        var afterSpent = cust.totalSpent||0;
+        var newL = afterSpent >= lv.diamond ? 'diamond' : afterSpent >= lv.gold ? 'gold' : afterSpent >= lv.silver ? 'silver' : 'bronze';
+        if (newL !== oldL) {
+          var lN = {bronze:'普通会员',silver:'银卡会员',gold:'金卡会员',diamond:'钻石会员'};
+          cust.pointsHistory.push({action: '升级为 '+lN[newL], points: 0, time: new Date().toISOString()});
+          logAction(req.session.user.name, '会员升级', order.customerName+' → '+lN[newL]);
+        }
+        logAction(req.session.user.name, '会员积分', order.orderNo+' +'+pts+'积分');
+      }
+    }
+  }
+  saveData(data);
+  logAction(req.session.user.name, '更新工单状态', '工单号:'+order.orderNo+' → '+status);
+  res.redirect('/order/'+order.id);
+});
+
+app.post('/order/:id/update-payment', requireAuth, (req, res) => {
+  const data = readData();
+  const order = data.orders.find(o => o.id === req.params.id);
+  if (!order) return res.redirect('/orders');
+  order.paymentMethod = req.body.paymentMethod || '\u5fae\u4fe1';
+  order.paymentStatus = req.body.paymentStatus || '\u5df2\u652f\u4ed8';
+  const useCustom = req.body.useCustomPrice === '1';
+  if (useCustom) {
+    order.useCustomPrice = true;
+    order.customTotalPrice = parseFloat(req.body.customTotalPrice) || 0;
+    order.totalFee = order.customTotalPrice;
+  } else {
+    order.useCustomPrice = false;
+    order.customTotalPrice = 0;
+    order.totalFee = (order.partsCost||0) + (order.laborFee||0);
+  }
+  order.timeline.push({action:'\u8d39\u7528/\u652f\u4ed8\u65b9\u5f0f\u66f4\u65b0',operator:req.session.user.name,time:new Date().toISOString()});
+  order.updatedAt = new Date().toISOString();
+  saveData(data);
+  res.redirect('/order/'+order.id);
+});
+
+app.post('/order/:id/update-notes', requireAuth, (req, res) => {
+  const data = readData();
+  const order = data.orders.find(o => o.id === req.params.id);
+  if (!order) return res.redirect('/orders');
+  order.notes = req.body.notes || '';
+  order.timeline.push({action:'\u4fee\u6539\u5907\u6ce8',operator:req.session.user.name,time:new Date().toISOString()});
+  order.updatedAt = new Date().toISOString();
+  saveData(data);
+  res.redirect('/order/'+order.id);
+});
+
+app.post('/order/:id/transfer', requirePerm('order:edit'), (req, res) => {
+  const data = readData();
+  const order = data.orders.find(o => o.id === req.params.id);
+  if (!order) return res.redirect('/orders');
+  if (req.body.technician) {
+    order.timeline.push({action:'\u8f6c\u8ba9: '+order.technician+' \u2192 '+req.body.technician,operator:req.session.user.name,time:new Date().toISOString()});
+    order.technician = req.body.technician;
+    saveData(data);
+    logAction(req.session.user.name, '转让工单', '工单号:'+order.orderNo+' → '+req.body.technician);
+  }
+  res.redirect('/order/'+order.id);
+});
+
+
+
+// ========== 设置送货信息 ==========
+app.post('/order/:id/set-delivery', requireAuth, (req, res) => {
+  const data = readData();
+  const order = data.orders.find(o => o.id === req.params.id) || (data.deliveries||[]).find(o => o.id === req.params.id);
+  if (!order) return res.redirect('/orders');
+  order.delivery = {
+    technician: req.body.deliveryTech || '',
+    time: req.body.deliveryTime || '',
+    address: req.body.deliveryAddress || '',
+    phone: req.body.deliveryPhone || order.customerPhone || '',
+    items: req.body.deliveryItems || '',
+    note: req.body.deliveryNote || '',
+    status: req.body.deliveryStatus || 'pending',
+    remindAt: req.body.deliveryRemindAt || ''
+  };
+  order.timeline.push({action:'设置送货: '+order.delivery.technician+' '+order.delivery.time+(order.delivery.address?' → '+order.delivery.address:''),operator:req.session.user.name,time:new Date().toISOString()});
+  saveData(data);
+  logAction(req.session.user.name, '设置送货', '工单号:'+order.orderNo);
+  res.redirect((order.orderType === 'delivery' ? '/delivery/' : '/order/') + order.id);
+});
+// 标记送货完成（兼容独立送货单和维修工单）
+app.post('/api/delivery/complete', requireAnyUser, (req, res) => {
+  try {
+    const data = readData();
+    const order = data.orders.find(o => o.id === req.body.id) || (data.deliveries||[]).find(o => o.id === req.body.id);
+    if (!order || !order.delivery) return res.json({ok:false,msg:'未找到送货单'});
+    order.delivery.status = 'completed';
+    if (!order.timeline) order.timeline = [];
+    order.timeline.push({action:'送货完成',operator:req.session.user?req.session.user.name:(req.session.techUser?req.session.techUser.name:'系统'),time:new Date().toISOString()});
+    saveData(data);
+    res.json({ok:true});
+  } catch(e) {
+    console.error('[送货完成错误]', e.message);
+    res.json({ok:false,msg:e.message});
+  }
+});
+// 创建独立送货单（不绑定维修工单）
+app.post('/api/delivery/create', requireAuth, (req, res) => {
+  const data = readData();
+  const orderNo = 'DS' + Date.now().toString().slice(-8) + String(Math.floor(Math.random()*100)).toString().padStart(2,'0');
+  const order = {
+    id: Date.now().toString(), orderNo, customerName: req.body.customerName, customerPhone: req.body.customerPhone,
+    orderType: 'delivery', deviceType: '送货单', repairType: '送货', technician: req.body.deliveryTech || '',
+    urgency: req.body.urgency || '普通', status: '已完成', faultDescription: '',
+    partsList: [], partsCost: 0, laborFee: 0, totalFee: 0,
+    useCustomPrice: false, customTotalPrice: 0, paymentMethod: '微信', paymentStatus: '已支付',
+    customerType: req.body.customerType || '个人客户', paid: req.body.paid || '0', payment: req.body.payment || '', settlement: req.body.settlement || '现结',
+    notes: req.body.deliveryNote || '', rating: 0, ratingNote: '',
+    createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), completedAt: new Date().toISOString(),
+    createdBy: req.session.user.name, delivery: null, storeId: req.session.storeId || 'default', timeline: [{action:'创建送货单',operator:req.session.user.name,time:new Date().toISOString()}]
+  };
+  order.delivery = {
+    technician: req.body.deliveryTech || '',
+    time: req.body.deliveryTime || '',
+    address: req.body.deliveryAddress || '',
+    phone: req.body.customerPhone || '',
+    items: req.body.deliveryItems || '',
+    note: req.body.deliveryNote || '',
+    status: 'pending',
+    remindAt: ''
+  };
+  order.timeline.push({action:'设置送货: '+(order.delivery.technician||'待指派')+' '+(order.delivery.time||'待定'),operator:req.session.user.name,time:new Date().toISOString()});
+  data.deliveries.push(order);
+  // 同步客户信息
+  const phone = req.body.customerPhone || '';
+  if (phone) {
+    const existing = data.customers.find(c => c.phone === phone);
+    if (!existing) {
+      data.customers.push({ id:Date.now().toString(), name:req.body.customerName, phone:phone, deviceType:'送货单', deviceModel:'', orderCount:1, totalSpent:0, createdAt:new Date().toISOString(), lastVisit:new Date().toISOString() });
+    } else {
+      existing.name = req.body.customerName || existing.name;
+      existing.orderCount = (existing.orderCount||0) + 1;
+      existing.lastVisit = new Date().toISOString();
+      if (req.body.deliveryAddress) existing.address = req.body.deliveryAddress;
+    }
+  }
+  saveData(data);
+  logAction(req.session.user.name, '创建送货单', '客户:'+req.body.customerName+' 单号:'+orderNo);
+  res.redirect('/deliveries');
+});
+
+
+
+// ========== 送货单独立操作 ==========
+// 更新送货状态
+app.post('/delivery/:id/update-status', requireAnyUser, (req, res) => {
+  const data = readData();
+  const order = (data.deliveries||[]).find(o => o.id === req.params.id);
+  if (order && req.body.status) {
+    if (!order.delivery) order.delivery = {};
+    order.delivery.status = req.body.status;
+    if (!order.timeline) order.timeline = [];
+    order.timeline.push({action:'送货状态: '+(req.body.status==='completed'?'已送达':req.body.status==='shipped'?'送货中':'待送货'),operator:req.session.user?.name||req.session.techUser?.name||'系统',time:new Date().toISOString()});
+    order.updatedAt = new Date().toISOString();
+    saveData(data);
+    res.redirect('/delivery/'+order.id);
+  } else {
+    res.redirect('/deliveries');
+  }
+});
+// 更新送货信息
+app.post('/delivery/:id/update', requireAnyUser, (req, res) => {
+  try {
+    const data = readData();
+    const order = (data.deliveries||[]).find(o => o.id === req.params.id);
+    if (order) {
+      if (!order.delivery) order.delivery = {};
+      order.delivery.technician = req.body.deliveryTech || '';
+      order.technician = req.body.deliveryTech || order.technician;
+      if (req.body.urgency) order.urgency = req.body.urgency;
+      order.delivery.time = req.body.deliveryTime || '';
+      order.delivery.address = req.body.deliveryAddress || '';
+      order.delivery.phone = req.body.deliveryPhone || order.customerPhone || '';
+      order.delivery.items = req.body.deliveryItems || '';
+      order.delivery.note = req.body.deliveryNote || '';
+      order.delivery.remindAt = req.body.deliveryRemindAt || '';
+      order.notes = req.body.deliveryNote || '';
+      // 支付信息
+      order.customerType = req.body.customerType || '个人客户';
+      order.paid = req.body.paid || '0';
+      order.payment = req.body.payment || '';
+      order.settlement = req.body.settlement || '现结';
+      order.updatedAt = new Date().toISOString();
+      saveData(data);
+      logAction(req.session.user?.name||req.session.techUser?.name||'系统', '更新送货单', '单号:'+order.orderNo);
+      res.redirect('/delivery/'+order.id);
+    } else {
+      console.error('[更新送货单] 找不到ID:', req.params.id);
+      res.redirect('/deliveries');
+    }
+  } catch(e) {
+    console.error('[更新送货单错误]', e.message);
+    res.redirect('/deliveries');
+  }
+});
+// 删除送货单
+app.get('/delivery/:id/delete', requireAuth, (req, res) => {
+  try {
+    const data = readData();
+    if (!data.deliveries) data.deliveries = [];
+    const before = data.deliveries.length;
+    const delOrder = data.deliveries.find(o => o.id === req.params.id);
+      if (delOrder) moveToTrash("delivery", delOrder, req.session.user);
+    data.deliveries = data.deliveries.filter(o => o.id !== req.params.id);
+    if (data.deliveries.length < before) {
+      // 删除送货单时同步更新客户统计
+      if (delOrder) {
+        const cust = data.customers.find(c => c.phone === delOrder.customerPhone);
+        if (cust) cust.orderCount = Math.max(0, (cust.orderCount||0) - 1);
+      }
+      saveData(data);
+    }
+    res.redirect('/deliveries');
+  } catch(e) {
+    console.error('[删除送货单错误]', e.message);
+    res.redirect('/deliveries');
+  }
+});
+// 送货单编辑页
+app.get('/delivery/:id/edit', requireAuth, (req, res) => {
+  const data = readData();
+  const order = (data.deliveries||[]).find(o => o.id === req.params.id);
+  if (!order) return res.send('送货单不存在');
+  const d = order.delivery || {};
+  const techOpts = data.technicians.map(t => '<option value="'+t.name+'" '+(d.technician===t.name?'selected':'')+'>'+t.name+'</option>').join('');
+
+  res.send(html('编辑送货单', `
+  <div class="max-w-4xl mx-auto">
+    <div class="flex justify-between mb-6"><div><h1 class="text-2xl font-bold">编辑送货单</h1><p class="text-slate-500 text-sm">${order.orderNo}</p></div><a href="/delivery/${order.id}" class="text-sm text-blue-600">返回详情</a></div>
+    <form method="POST" action="/delivery/${order.id}/update" class="space-y-6">
+      <div class="bg-white rounded-xl border p-6">
+        <h2 class="font-semibold mb-4">客户信息</h2>
+        <div class="grid grid-cols-2 gap-4">
+          <div><label class="block text-sm font-medium mb-1">客户姓名</label><input type="text" name="customerName" value="${order.customerName}" class="w-full border rounded-lg px-3 py-2 text-sm" readonly style="background:#f1f5f9"></div>
+          <div><label class="block text-sm font-medium mb-1">联系电话</label><input type="text" name="customerPhone" value="${order.customerPhone}" class="w-full border rounded-lg px-3 py-2 text-sm" readonly style="background:#f1f5f9"></div>
+          <div style="grid-column:1/-1"><label class="block text-sm font-medium mb-1">送货地址</label><input type="text" name="deliveryAddress" value="${d.address||''}" class="w-full border rounded-lg px-3 py-2 text-sm"></div>
+          <div><label class="block text-sm font-medium mb-1">送货师傅</label><select name="deliveryTech" class="w-full border rounded-lg px-3 py-2 text-sm"><option value="">请选择师傅</option>${techOpts}</select></div>
+          <div><label class="block text-sm font-medium mb-1">紧急程度</label><select name="urgency" class="w-full border rounded-lg px-3 py-2 text-sm"><option value="普通" ${order.urgency==='普通'?'selected':''}>普通</option><option value="紧急" ${order.urgency==='紧急'?'selected':''}>紧急</option><option value="特急" ${order.urgency==='特急'?'selected':''}>特急</option></select></div>
+          <div><label class="block text-sm font-medium mb-1">送货时间</label><input type="datetime-local" name="deliveryTime" value="${d.time?new Date(d.time).toISOString().slice(0,16):''}" class="w-full border rounded-lg px-3 py-2 text-sm"></div>
+          <div style="grid-column:1/-1"><label class="block text-sm font-medium mb-1">联系电话</label><input type="text" name="deliveryPhone" value="${d.phone||order.customerPhone}" class="w-full border rounded-lg px-3 py-2 text-sm"></div>
+          <div style="grid-column:1/-1"><label class="block text-sm font-medium mb-1">货物清单</label><div id="delItemListEdit">${renderItems(d.items||"")}</div><button type="button" onclick="addDelItemEdit()" class="mt-2 text-xs text-blue-600 hover:text-blue-500">+ 添加物品</button><input type="hidden" name="deliveryItems" id="deliveryItemsInputEdit" value="${(d.items||'').replace(/"/g,'&quot;')}"></div>
+          <div style="grid-column:1/-1"><label class="block text-sm font-medium mb-1">备注</label><textarea name="deliveryNote" rows="2" class="w-full border rounded-lg px-3 py-2 text-sm">${d.note||order.notes||''}</textarea></div>
+        </div>
+      </div>
+      <div class="bg-white rounded-xl border p-6">
+        <h2 class="font-semibold mb-4 flex items-center gap-2"><svg class="w-4 h-4 text-green-600" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z"/></svg>支付信息</h2>
+        <div class="grid grid-cols-2 gap-4">
+          <div><label class="block text-sm font-medium mb-1">客户类型</label><select name="customerType" class="w-full border rounded-lg px-3 py-2 text-sm"><option value="个人客户" ${(order.customerType||'个人客户')==='个人客户'?'selected':''}>个人客户</option><option value="公司客户" ${(order.customerType||'')==='公司客户'?'selected':''}>公司客户</option></select></div>
+          <div><label class="block text-sm font-medium mb-1">是否已支付</label><select name="paid" class="w-full border rounded-lg px-3 py-2 text-sm"><option value="0" ${(order.paid||d.paid||'0')==='0'?'selected':''}>未支付</option><option value="1" ${(order.paid||d.paid||'0')==='1'?'selected':''}>已支付</option></select></div>
+          <div><label class="block text-sm font-medium mb-1">支付方式</label><select name="payment" class="w-full border rounded-lg px-3 py-2 text-sm"><option value="" ${!order.payment?'selected':''}>请选择</option><option value="现金" ${order.payment==='现金'?'selected':''}>现金</option><option value="微信" ${order.payment==='微信'?'selected':''}>微信</option><option value="支付宝" ${order.payment==='支付宝'?'selected':''}>支付宝</option><option value="银行卡" ${order.payment==='银行卡'?'selected':''}>银行卡</option><option value="月结" ${order.payment==='月结'?'selected':''}>月结</option><option value="对公" ${order.payment==='对公'?'selected':''}>对公</option></select></div>
+          <div><label class="block text-sm font-medium mb-1">结算方式</label><select name="settlement" class="w-full border rounded-lg px-3 py-2 text-sm"><option value="现结" ${(order.settlement||'现结')==='现结'?'selected':''}>现结</option><option value="月结" ${(order.settlement||'')==='月结'?'selected':''}>月结</option><option value="赊账" ${order.settlement==='赊账'?'selected':''}>赊账</option><option value="对公转账" ${order.settlement==='对公转账'?'selected':''}>对公转账</option></select></div>
+        </div>
+      </div>
+      <div class="flex gap-3">
+        <button type="submit" class="px-6 py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-medium rounded-lg">保存修改</button>
+        <a href="/delivery/${order.id}" class="px-6 py-2.5 border border-slate-300 text-slate-700 rounded-lg hover:bg-slate-50">取消</a>
+      </div>
+    </form>
+  </div>`, req.session.user));
+});
+
+
+
+// ========== 送货管理页面 ==========
+app.get('/deliveries', requireAuth, (req, res) => {
+  const data = readData();
+  let orders = data.deliveries && data.deliveries.length > 0 ? data.deliveries : data.orders.filter(o => o.orderType === 'delivery');
+  // 搜索
+  const kw = (req.query.keyword||'').trim().toLowerCase();
+  if (kw) {
+    orders = orders.filter(o =>
+      (o.orderNo||'').toLowerCase().includes(kw) ||
+      (o.customerName||'').toLowerCase().includes(kw) ||
+      (o.customerPhone||'').includes(kw) ||
+      (o.delivery&&o.delivery.address||'').toLowerCase().includes(kw) ||
+      (o.delivery&&o.delivery.technician||'').toLowerCase().includes(kw)
+    );
+  }
+  orders.sort((a,b) => {
+    const aTime = a.delivery.time || a.createdAt;
+    const bTime = b.delivery.time || b.createdAt;
+    return new Date(bTime) - new Date(aTime);
+  });
+  const statusMap = {'pending':'待送货','shipped':'送货中','completed':'已送达'};
+  const rows = orders.map(o => {
+    const d = o.delivery;
+    const st = d.status || 'pending';
+    const urg = o.urgency === '特急' ? '<span class="text-red-600 font-semibold text-xs">🔴 特急</span>' : o.urgency === '紧急' ? '<span class="text-orange-600 font-semibold text-xs">🟠 紧急</span>' : '';
+    const stTag = st === 'completed' ? '<span class="badge bg-green-100 text-green-700">已送达</span>' :
+                  st === 'shipped' ? '<span class="badge bg-blue-100 text-blue-700">送货中</span>' :
+                  '<span class="badge bg-orange-100 text-orange-700">待送货</span>';
+    return '<tr class="border-b hover:bg-slate-50"><td class="px-4 py-3 font-mono text-xs">' + o.orderNo + '</td>' +
+      '<td class="px-4 py-3"><div class="font-medium">' + o.customerName + '</div><div class="text-xs text-slate-400">' + (d.phone||o.customerPhone) + '</div></td>' +
+      '<td class="px-4 py-3 text-xs">' + (d.address||'-') + '</td>' +
+      '<td class="px-4 py-3">' + (d.technician||'-') + '</td>' +
+      '<td class="px-4 py-3 text-xs">' + (d.time ? new Date(d.time).toLocaleString('zh-CN') : '-') + '</td>' +
+      '<td class="px-4 py-3"><div class="text-xs">' + (d.items||'-') + '</div></td>' +
+      '<td class="px-4 py-3">' + stTag + '</td>' +
+      '<td class="px-4 py-3">' + urg + '</td>' +
+      '<td class="px-4 py-3"><a href="/delivery/'+o.id+'" class="text-blue-600 text-xs hover:underline">详情</a></td></tr>';
+  }).join('') || '<tr><td colspan="9" class="px-4 py-12 text-center text-slate-400">暂无送货记录</td></tr>';
+
+  // 统计
+  const pendingCount = orders.filter(o => o.delivery && (o.delivery.status||'pending') === 'pending').length;
+  const shippedCount = orders.filter(o => o.delivery && o.delivery.status === 'shipped').length;
+  const doneCount = orders.filter(o => o.delivery && o.delivery.status === 'completed').length;
+
+  res.send(html('送货管理', `
+  <div class="max-w-7xl mx-auto">
+    <div class="flex justify-between items-center mb-6"><div><h1 class="text-2xl font-bold">送货管理</h1><p class="text-sm text-slate-500 mt-1">共 ${orders.length} 条送货记录${kw?'，搜索到 '+orders.length+' 条':''}</p></div><div class="flex gap-2"><a href="/api/export/deliveries" class="px-4 py-2 bg-green-600 hover:bg-green-500 text-white rounded-lg text-sm">导出 Excel</a><a href="/api/export/deliveries-pdf" target="_blank" class="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-sm">导出 PDF</a><button onclick="showNewForm()" class="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-sm">+ 新增送货单</button></div></div>
+    <!-- 搜索与筛选 -->
+    <div class="bg-white rounded-xl border p-4 mb-4">
+      <form method="GET" class="flex gap-3 items-center flex-wrap">
+        <input type="text" name="keyword" value="${req.query.keyword||''}" placeholder="搜索单号/客户/电话/地址/师傅..." class="border rounded-lg px-3 py-2 text-sm min-w-[200px]">
+        <button type="submit" class="px-4 py-2 bg-slate-700 text-white rounded-lg text-sm">搜索</button>
+        ${kw?'<a href="/deliveries" class="text-sm text-slate-400 hover:text-slate-600">清除筛选</a>':''}
+      </form>
+    </div>
+    <!-- 新增送货单表单 -->
+    <div id="newDeliveryForm" class="hidden bg-white rounded-xl border p-6 mb-6">
+      <h2 class="font-semibold mb-4">新增送货单</h2>
+      <form method="POST" action="/api/delivery/create" class="grid grid-cols-2 gap-4">
+        <div><label class="block text-sm font-medium mb-1">客户姓名 *</label><input type="text" name="customerName" required class="w-full border rounded-lg px-3 py-2 text-sm"></div>
+        <div><label class="block text-sm font-medium mb-1">联系电话 *</label><input type="text" name="customerPhone" required class="w-full border rounded-lg px-3 py-2 text-sm"></div>
+        <div class="col-span-2"><label class="block text-sm font-medium mb-1">送货地址 *</label><input type="text" name="deliveryAddress" required placeholder="详细地址" class="w-full border rounded-lg px-3 py-2 text-sm"></div>
+        <div><label class="block text-sm font-medium mb-1">送货师傅</label><select name="deliveryTech" class="w-full border rounded-lg px-3 py-2 text-sm"><option value="">选择师傅</option>${data.technicians.map(t=>'<option value="'+t.name+'">'+t.name+'</option>').join('')}</select></div>
+        <div><label class="block text-sm font-medium mb-1">紧急程度</label><select name="urgency" class="w-full border rounded-lg px-3 py-2 text-sm"><option value="普通">普通</option><option value="紧急">紧急</option><option value="特急">特急</option></select></div>
+        <div><label class="block text-sm font-medium mb-1">送货时间</label><input type="datetime-local" name="deliveryTime" class="w-full border rounded-lg px-3 py-2 text-sm"></div>
+        <div class="col-span-2"><label class="block text-sm font-medium mb-1">货物清单</label><div id="delItemListNew"></div><button type="button" onclick="addDelItemNew()" class="mt-2 text-xs text-blue-600 hover:text-blue-500">+ 添加物品</button><input type="hidden" name="deliveryItems" id="deliveryItemsInputNew" value=""></div>
+        <div class="col-span-2"><label class="block text-sm font-medium mb-1">备注</label><input type="text" name="deliveryNote" placeholder="注意事项" class="w-full border rounded-lg px-3 py-2 text-sm"></div>
+        <div class="col-span-2 bg-slate-50 -mx-6 -mb-6 px-6 py-4 border-t"><h3 class="text-sm font-semibold mb-3 text-slate-700">支付信息</h3><div class="grid grid-cols-2 gap-4">
+          <div><label class="block text-xs text-slate-500 mb-1">客户类型</label><select name="customerType" class="w-full border rounded-lg px-3 py-2 text-sm"><option value="个人客户">个人客户</option><option value="公司客户">公司客户</option></select></div>
+          <div><label class="block text-xs text-slate-500 mb-1">是否支付</label><select name="paid" class="w-full border rounded-lg px-3 py-2 text-sm"><option value="0">未支付</option><option value="1">已支付</option></select></div>
+          <div><label class="block text-xs text-slate-500 mb-1">支付方式</label><select name="payment" class="w-full border rounded-lg px-3 py-2 text-sm"><option value="">请选择</option><option value="现金">现金</option><option value="微信">微信</option><option value="支付宝">支付宝</option><option value="银行卡">银行卡</option><option value="月结">月结</option><option value="对公">对公</option></select></div>
+          <div><label class="block text-xs text-slate-500 mb-1">结算方式</label><select name="settlement" class="w-full border rounded-lg px-3 py-2 text-sm"><option value="现结">现结</option><option value="月结">月结</option>
+          <option value="赊账">赊账</option>
+          <option value="对公转账">对公转账</option></select></div>
+        </div></div>
+        <div class="col-span-2 flex gap-2"><button type="submit" class="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-sm">创建送货单</button><button type="button" onclick="hideNewForm()" class="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-lg text-sm">取消</button></div>
+      </form>
+    </div>
+    <div class="grid grid-cols-3 gap-4 mb-6">
+      <div class="bg-white rounded-xl border p-5"><p class="text-xs text-slate-500">待送货</p><p class="text-2xl font-bold text-orange-500 mt-1">${pendingCount}</p></div>
+      <div class="bg-white rounded-xl border p-5"><p class="text-xs text-slate-500">送货中</p><p class="text-2xl font-bold text-blue-500 mt-1">${shippedCount}</p></div>
+      <div class="bg-white rounded-xl border p-5"><p class="text-xs text-slate-500">已送达</p><p class="text-2xl font-bold text-green-500 mt-1">${doneCount}</p></div>
+    </div>
+    <div class="data-table overflow-x-auto">
+      <table class="w-full text-sm"><thead><tr><th>工单号</th><th>客户/电话</th><th>送货地址</th><th>送货师傅</th><th>送货时间</th><th>货物清单</th><th>状态</th><th>紧急</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table>
+    </div>
+  </div>
+  <script>function syncDelItemsNew(){
+  var items=[];
+  var rows=document.querySelectorAll('#delItemListNew > div.space-y-2 > div');
+  if(!rows.length)rows=document.querySelectorAll('#delItemListNew > div');
+  rows.forEach(function(row){
+    if(row.tagName!=='DIV'||!row.querySelectorAll)return;
+    var inputs=row.querySelectorAll('input');
+    if(inputs.length>=3){
+      var name=inputs[0].value.trim();
+      if(name) items.push(name+'|'+(inputs[1].value||'1')+'|'+(inputs[2].value||''));
+    }
+  });
+  var inp=document.getElementById('deliveryItemsInputNew');
+  if(inp)inp.value=items.join('\\n');
+}
+function addDelItemNew(){
+  var list=document.getElementById('delItemListNew');
+  var container=list.querySelector('.space-y-2');
+  if(!container){list.innerHTML='<div class="space-y-2"></div>';container=list.firstElementChild;}
+  var div=document.createElement('div');
+  div.className='flex gap-2 items-center';
+  div.innerHTML='<input type="text" placeholder="物品名称" class="flex-1 border rounded px-2 py-1.5 text-sm" onchange="syncDelItemsNew()"><input type="number" value="1" min="1" placeholder="数量" class="w-16 border rounded px-2 py-1.5 text-sm text-center" onchange="syncDelItemsNew()"><input type="number" value="" min="0" step="0.01" placeholder="价格" class="w-24 border rounded px-2 py-1.5 text-sm text-right" onchange="syncDelItemsNew()"><button type="button" onclick="this.parentElement.remove();syncDelItemsNew()" class="text-red-400 hover:text-red-600 text-xs px-1">x</button>';
+  container.appendChild(div);
+  syncDelItemsNew();
+}
+function syncDelItemsEdit(){
+  var items=[];
+  var rows=document.querySelectorAll('#delItemListEdit > div.space-y-2 > div');
+  if(!rows.length)rows=document.querySelectorAll('#delItemListEdit > div');
+  rows.forEach(function(row){
+    if(row.tagName!=='DIV'||!row.querySelectorAll)return;
+    var inputs=row.querySelectorAll('input');
+    if(inputs.length>=3){
+      var name=inputs[0].value.trim();
+      if(name) items.push(name+'|'+(inputs[1].value||'1')+'|'+(inputs[2].value||''));
+    }
+  });
+  var inp=document.getElementById('deliveryItemsInputEdit');
+  if(inp)inp.value=items.join('\\n');
+}
+function addDelItemEdit(){
+  var list=document.getElementById('delItemListEdit');
+  var container=list.querySelector('.space-y-2');
+  if(!container){list.innerHTML='<div class="space-y-2"></div>';container=list.firstElementChild;}
+  var div=document.createElement('div');
+  div.className='flex gap-2 items-center';
+  div.innerHTML='<input type="text" placeholder="物品名称" class="flex-1 border rounded px-2 py-1.5 text-sm" onchange="syncDelItemsEdit()"><input type="number" value="1" min="1" placeholder="数量" class="w-16 border rounded px-2 py-1.5 text-sm text-center" onchange="syncDelItemsEdit()"><input type="number" value="" min="0" step="0.01" placeholder="价格" class="w-24 border rounded px-2 py-1.5 text-sm text-right" onchange="syncDelItemsEdit()"><button type="button" onclick="this.parentElement.remove();syncDelItemsEdit()" class="text-red-400 hover:text-red-600 text-xs px-1">x</button>';
+  container.appendChild(div);
+  syncDelItemsEdit();
+}
+function syncDelItemsOrder(){
+  var items=[];
+  var rows=document.querySelectorAll('#delItemListOrder > div.space-y-2 > div');
+  if(!rows.length)rows=document.querySelectorAll('#delItemListOrder > div');
+  rows.forEach(function(row){
+    if(row.tagName!=='DIV'||!row.querySelectorAll)return;
+    var inputs=row.querySelectorAll('input');
+    if(inputs.length>=3){
+      var name=inputs[0].value.trim();
+      if(name) items.push(name+'|'+(inputs[1].value||'1')+'|'+(inputs[2].value||''));
+    }
+  });
+  var inp=document.getElementById('deliveryItemsInputOrder');
+  if(inp)inp.value=items.join('\\n');
+}
+function addDelItemOrder(){
+  var list=document.getElementById('delItemListOrder');
+  var container=list.querySelector('.space-y-2');
+  if(!container){list.innerHTML='<div class="space-y-2"></div>';container=list.firstElementChild;}
+  var div=document.createElement('div');
+  div.className='flex gap-2 items-center';
+  div.innerHTML='<input type="text" placeholder="物品名称" class="flex-1 border rounded px-2 py-1.5 text-sm" onchange="syncDelItemsOrder()"><input type="number" value="1" min="1" placeholder="数量" class="w-16 border rounded px-2 py-1.5 text-sm text-center" onchange="syncDelItemsOrder()"><input type="number" value="" min="0" step="0.01" placeholder="价格" class="w-24 border rounded px-2 py-1.5 text-sm text-right" onchange="syncDelItemsOrder()"><button type="button" onclick="this.parentElement.remove();syncDelItemsOrder()" class="text-red-400 hover:text-red-600 text-xs px-1">x</button>';
+  container.appendChild(div);
+  syncDelItemsOrder();
+}
+function showNewForm(){document.getElementById('newDeliveryForm').classList.remove('hidden')}function hideNewForm(){document.getElementById('newDeliveryForm').classList.add('hidden')}</script>`, req.session.user));
+});
+
+
+
+// ========== 设置保修日期 ==========
+app.post('/order/:id/set-warranty', requirePerm('order:edit'), (req, res) => {
+  const data = readData();
+  const order = data.orders.find(o => o.id === req.params.id);
+  if (!order) return res.redirect('/orders');
+  if (req.body.warrantyEndDate) {
+    order.warrantyEndDate = new Date(req.body.warrantyEndDate).toISOString();
+    order.timeline.push({action:'设置保修截止日期: '+new Date(req.body.warrantyEndDate).toLocaleDateString('zh-CN')+(req.body.remark?' ('+req.body.remark+')':''),operator:req.session.user.name,time:new Date().toISOString()});
+  }
+  saveData(data);
+  logAction(req.session.user.name, '设置保修', '工单号:'+order.orderNo);
+  res.redirect('/order/'+order.id);
+});
+
+app.post('/order/:id/rate', requireAuth, (req, res) => {
+  const data = readData();
+  const order = data.orders.find(o => o.id === req.params.id);
+  if (!order) return res.redirect('/orders');
+  order.rating = parseInt(req.body.rating)||0;
+  order.ratingNote = req.body.ratingNote||'';
+  order.timeline.push({action:'\u5ba2\u6237\u8bc4\u4ef7: '+order.rating+'\u661f',operator:req.session.user.name,time:new Date().toISOString()});
+  saveData(data);
+  res.redirect('/order/'+order.id);
+});
+
+app.post('/order/:id/add-part', requirePerm('order:edit'), (req, res) => {
+  const data = readData();
+  const order = data.orders.find(o => o.id === req.params.id);
+  if (!order) return res.redirect('/orders');
+  const { partId, partName, partSpec, partSN, quantity, unitPrice } = req.body;
+  if (partId) {
+    const part = data.parts.find(p => p.id === partId);
+    if (part) {
+      const qty = parseInt(quantity) || 1;
+      if (part.quantity < qty) return res.redirect('/order/'+order.id+'?msg='+encodeURIComponent('库存不足：'+part.name+' 仅剩 '+part.quantity+' 件'));
+      const price = parseFloat(unitPrice) || parseFloat(part.unitPrice) || 0;
+      order.partsList.push({id:part.id, name:part.name, brand:part.brand||'', spec:part.spec||'', serialNumber: part.serialNumber || partSN || '', quantity:qty, unitPrice:price});
+      part.quantity -= qty; // 自动扣减库存
+      if (!part.stockLog) part.stockLog = [];
+      part.stockLog.push({type:'out',quantity:qty,balance:part.quantity,remark:'工单 '+order.orderNo+' 客户:'+order.customerName,operator:req.session.user.name,time:new Date().toISOString()});
+    }
+  } else if (partName && partName.trim()) {
+    const qty = parseInt(quantity) || 1;
+    const price = parseFloat(unitPrice) || 0;
+    const spec = partSpec || '';
+    const sn = (partSN||'').trim();
+    const newPart = { id: Date.now().toString()+'_np', name: partName.trim(), spec, serialNumber: sn, quantity: qty, unitPrice: price, supplier: '', createdAt: new Date().toISOString() };
+    order.partsList.push({id:newPart.id, name:newPart.name, spec, serialNumber: sn, quantity: qty, unitPrice: price});
+  }
+  order.partsCost = order.partsList.reduce((s,p) => s + p.quantity*p.unitPrice, 0);
+  order.totalFee = order.partsCost + (order.laborFee||0);
+  order.timeline.push({action:'\u6dfb\u52a0\u914d\u4ef6',operator:req.session.user.name,time:new Date().toISOString()});
+  saveData(data);
+  logAction(req.session.user.name, '添加工单配件', '工单号:'+order.orderNo);
+  res.redirect('/order/'+order.id);
+});
+
+app.get('/order/:id/remove-part/:idx', requirePerm('order:edit'), (req, res) => {
+  const data = readData();
+  const order = data.orders.find(o => o.id === req.params.id);
+  if (!order) return res.redirect('/orders');
+  const idx = parseInt(req.params.idx);
+  if (idx >= 0 && idx < order.partsList.length) {
+    const removed = order.partsList[idx];
+    if (removed && removed.id) {
+      const orig = data.parts.find(p => p.id === removed.id);
+      if (orig) {
+        const qty = parseInt(removed.quantity) || 0;
+        orig.quantity += qty;
+        if (!orig.stockLog) orig.stockLog = [];
+        orig.stockLog.push({type:'in',quantity:qty,balance:orig.quantity,remark:'移除配件退回: '+order.orderNo,operator:req.session.user.name,time:new Date().toISOString()});
+      }
+    }
+    order.partsList.splice(idx, 1);
+  }
+  order.partsCost = order.partsList.reduce((s,p) => s + ((parseInt(p.quantity)||0)*(parseFloat(p.unitPrice)||0)), 0);
+  order.totalFee = order.partsCost + (order.laborFee||0);
+  order.timeline.push({action:'\u79fb\u9664\u914d\u4ef6',operator:req.session.user.name,time:new Date().toISOString()});
+  saveData(data);
+  logAction(req.session.user.name, '移除工单配件', '工单号:'+order.orderNo);
+  res.redirect('/order/'+order.id);
+});
+
+app.get('/order/:id/delete', requirePerm('order:*'), (req, res) => {
+  const data = readData();
+  const delOrder = data.orders.find(o => o.id === req.params.id) || (data.deliveries||[]).find(o => o.id === req.params.id);
+  if (delOrder) {
+    moveToTrash('order', delOrder, req.session.user, '订单号:'+(delOrder.orderNo||''));
+    const cust = data.customers.find(c => c.phone === delOrder.customerPhone);
+    if (cust) {
+      cust.orderCount = Math.max(0, (cust.orderCount||0) - 1);
+      if (delOrder.totalFee) cust.totalSpent = Math.max(0, (cust.totalSpent||0) - (delOrder.totalFee||0));
+    }
+  }
+  data.orders = data.orders.filter(o => o.id !== req.params.id);
+  data.deliveries = (data.deliveries||[]).filter(o => o.id !== req.params.id);
+  saveData(data);
+  if (delOrder) logAction(req.session.user.name, '删除工单(回收站)', '客户:'+(delOrder.customerName||'')+' 工单号:'+(delOrder.orderNo||''));
+  res.redirect('/orders');
+});
+
+app.post('/order/:id/upload-photos', requireAuth, upload.array('faultImages', 10), (req, res) => {
+  const data = readData();
+  const order = data.orders.find(o => o.id === req.params.id);
+  if (!order) return res.redirect('/orders');
+  if (req.files && req.files.length > 0) {
+    const newPhotos = req.files.map(f => '/uploads/' + f.filename);
+    order.faultPhotos = [...(order.faultPhotos||[]), ...newPhotos];
+    order.timeline.push({action:'\u4e0a\u4f20\u6545\u969c\u7167\u7247('+req.files.length+'\u5f20)',operator:req.session.user.name,time:new Date().toISOString()});
+    order.updatedAt = new Date().toISOString();
+    saveData(data);
+  }
+  res.redirect('/order/'+order.id);
+});
+
+app.get('/order/:id/delete-photo/:idx', requireAuth, (req, res) => {
+  const data = readData();
+  const order = data.orders.find(o => o.id === req.params.id);
+  if (!order) return res.redirect('/orders');
+  const idx = parseInt(req.params.idx);
+  if (idx >= 0 && idx < (order.faultPhotos||[]).length) {
+    order.faultPhotos.splice(idx, 1);
+    order.timeline.push({action:'\u5220\u9664\u6545\u969c\u7167\u7247',operator:req.session.user.name,time:new Date().toISOString()});
+    order.updatedAt = new Date().toISOString();
+    saveData(data);
+  }
+  res.redirect('/order/'+order.id);
+});
+
+
+
+// ========== 工单打印 ==========
+app.get('/order/:id/print', requireAuth, (req, res) => {
+  const data = readData();
+  const order = data.orders.find(o => o.id === req.params.id);
+  if (!order) return res.send('\u5de5\u5355\u4e0d\u5b58\u5728');
+  const s = data.settings;
+  const partsRows = (order.partsList||[]).map((p,i) => `<tr>
+    <td style="padding:6px 8px;text-align:center;border-bottom:1px solid #eee;font-size:13px">${i+1}</td>
+    <td style="padding:6px 8px;border-bottom:1px solid #eee;font-size:13px">${p.name}</td>
+    <td style="padding:6px 8px;text-align:center;color:#666;border-bottom:1px solid #eee;font-size:13px">${p.brand||'-'}</td>
+    <td style="padding:6px 8px;text-align:center;color:#666;border-bottom:1px solid #eee;font-size:13px">${p.spec||'-'}</td>
+    <td style="padding:6px 8px;text-align:center;color:#2563eb;border-bottom:1px solid #eee;font-size:12px;font-family:monospace">${p.serialNumber||'-'}</td>
+    <td style="padding:6px 8px;text-align:center;border-bottom:1px solid #eee;font-size:13px">${parseInt(p.quantity)||0}</td>
+    <td style="padding:6px 8px;text-align:right;border-bottom:1px solid #eee;font-size:13px">¥${(parseFloat(p.unitPrice)||0).toFixed(2)}</td>
+    <td style="padding:6px 8px;text-align:right;border-bottom:1px solid #eee;font-size:13px;font-weight:600">¥${((parseInt(p.quantity)||0)*(parseFloat(p.unitPrice)||0)).toFixed(2)}</td>
+  </tr>`).join('');
+  const payColor = order.paymentStatus==='\u5df2\u652f\u4ed8'?'#16a34a':order.paymentStatus==='\u5f85\u652f\u4ed8'?'#d97706':'#dc2626';
+  const hasParts = (order.partsList||[]).length > 0;
+  function fmtDate(d) { const y=d.getFullYear(); const m=String(d.getMonth()+1).padStart(2,'0'); const day=String(d.getDate()).padStart(2,'0'); return y+'\u5e74'+m+'\u6708'+day+'\u65e5'; }
+  const printDate = fmtDate(new Date());
+  res.send(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>\u7ef4\u4fee\u5355 ${order.orderNo}</title>
+<style>
+@page{margin:10mm 12mm}*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:-apple-system,"Helvetica Neue","PingFang SC","Microsoft YaHei",sans-serif;background:#f4f5f7;padding:24px;color:#1a1a2e;line-height:1.6}
+.paper{max-width:210mm;margin:0 auto;background:#fff}
+.inner{padding:32px 36px 24px}
+.hdr{text-align:center;padding-bottom:16px;border-bottom:2px solid #e8e8e8;margin-bottom:20px}
+.hdr .name{font-size:22px;font-weight:700;letter-spacing:3px}
+.hdr .sub{font-size:11px;color:#999;margin-top:2px}
+.hdr .no{font-size:13px;color:#666;margin-top:4px;font-family:monospace}
+.info{display:grid;grid-template-columns:1fr 1fr;border:1px solid #e8e8e8;border-radius:6px;overflow:hidden;margin-bottom:20px}
+.info > div{padding:7px 14px;font-size:13px;border-bottom:1px solid #f0f0f0;display:flex}
+.info > div:nth-last-child(-n+2){border-bottom:none}
+.info .l{color:#888;width:68px;flex-shrink:0}
+.info .v{font-weight:500}
+.s{font-size:13px;font-weight:600;margin-bottom:6px}
+.fault{background:#fef9ee;border:1px solid #f5e6c6;border-radius:4px;padding:10px 14px;margin-bottom:18px;font-size:13px;color:#6b5300}
+table{width:100%;border-collapse:collapse;margin-bottom:14px;font-size:13px}
+table thead{background:#f8f8f8}
+table th{padding:7px 8px;font-weight:600;color:#555;border-bottom:1px solid #ddd;font-size:12px}
+table td{padding:7px 8px;border-bottom:1px solid #eee}
+.fee{margin-left:auto;width:280px;margin-bottom:18px}
+.fr{display:flex;justify-content:space-between;padding:5px 12px;font-size:13px;border-bottom:1px solid #f0f0f0}
+.fr:last-of-type{border-bottom:none}
+.fr.final{font-size:16px;font-weight:700;color:#2563eb;border-top:2px solid #2563eb;margin-top:4px;padding-top:8px}
+.note{background:#f7f9fc;border:1px solid #dde3ed;border-radius:4px;padding:10px 14px;margin-bottom:18px;font-size:13px}
+.sg{display:flex;justify-content:space-around;margin-top:28px;padding-top:18px;border-top:1px dashed #ccc}
+.sg > div{text-align:center;min-width:150px}
+.sg .lbl{font-size:11px;color:#999;margin-bottom:2px}
+.sg .ln{display:inline-block;width:130px;border-bottom:1px solid #666;margin-top:4px;min-height:24px}
+.sg .dt{font-size:11px;color:#bbb;margin-top:16px}
+.ft{text-align:center;padding:10px 36px;font-size:10px;color:#bbb;border-top:1px solid #eee}
+.bp{display:block;width:180px;margin:14px auto 0;padding:10px 0;background:#1a1a2e;color:#fff;border:none;border-radius:4px;font-size:13px;font-weight:500;cursor:pointer}
+.bp:hover{background:#333}
+@media print{body{background:#fff;padding:0}.paper{box-shadow:none}.bp{display:none}}
+</style></head><body>
+<div class="paper"><div class="inner">
+<div class="hdr"><div class="name">${s.storeName}</div><div class="sub">\u7ef4\u4fee\u670d\u52a1\u5355</div><div class="no">${order.orderNo}</div></div>
+<div class="info">
+<div><span class="l">\u5ba2\u6237\u59d3\u540d</span><span class="v">${order.customerName}</span></div>
+<div><span class="l">\u8054\u7cfb\u7535\u8bdd</span><span class="v">${order.customerPhone}</span></div>
+<div><span class="l">\u8bbe\u5907\u7c7b\u578b</span><span class="v">${order.deviceType||'\u2014'}</span></div>
+<div><span class="l">\u8bbe\u5907\u578b\u53f7</span><span class="v">${order.deviceModel||'\u2014'}</span></div>
+<div><span class="l">\u7ef4\u4fee\u7c7b\u578b</span><span class="v">${order.repairType||'\u2014'}</span></div>
+<div><span class="l">\u7ef4\u4fee\u5e08\u5085</span><span class="v">${order.technician||'\u2014'}</span></div>
+</div>
+<div class="s">\u6545\u969c\u63cf\u8ff0</div>
+<div class="fault">${order.faultDescription||'\u2014'}</div>
+${hasParts ? '<div class="s">\u7ef4\u4fee\u914d\u4ef6\u6e05\u5355</div><table><thead><tr><th style="width:8%;text-align:center">\u5e8f\u53f7</th><th>\u914d\u4ef6\u540d\u79f0</th><th style="text-align:center">\u54c1\u724c</th><th style="text-align:center">\u89c4\u683c</th><th style="text-align:center">SN\u7801</th><th style="text-align:center">\u6570\u91cf</th><th style="text-align:right">\u5355\u4ef7</th><th style="text-align:right">\u5c0f\u8ba1</th></tr></thead><tbody>' + partsRows + '</tbody></table>' : ''}
+<div class="fee">
+${hasParts ? '<div class="fr"><span>\u914d\u4ef6\u8d39\u5408\u8ba1</span><span>\u00a5'+(order.partsCost||0).toFixed(2)+'</span></div>' : ''}
+<div class="fr"><span>${hasParts?'\u4eba\u5de5\u670d\u52a1\u8d39':'\u7ef4\u4fee\u670d\u52a1\u8d39'}</span><span>\u00a5${(order.laborFee||0).toFixed(2)}</span></div>
+<div class="fr" style="font-size:12px;color:#666"><span>\u652f\u4ed8\u65b9\u5f0f</span><span>${order.paymentMethod||'\u5fae\u4fe1'}</span></div>
+<div class="fr" style="font-size:12px;color:${payColor}"><span>\u652f\u4ed8</span><span style="font-weight:600">${order.paymentStatus||'\u672a\u652f\u4ed8'}</span></div>
+${order.couponDiscount ? '<div class="fr" style="font-size:12px;color:#7c3aed"><span>\u4f18\u60e0\u5238\u62b5\u6263</span><span>-\u00a5'+(order.couponDiscount||0).toFixed(2)+'</span></div><div class="fr" style="font-size:11px;color:#999"><span>\u4f18\u60e0\u7801</span><span>'+(order.couponCode||'-')+'</span></div>' : ''}
+<div class="fr final"><span>\u603b\u8ba1</span><span>\u00a5${(order.totalFee||0).toFixed(2)}</span></div>
+</div>
+${order.notes ? '<div class="s">\u5907\u6ce8</div><div class="note">'+order.notes+'</div>' : ''}
+<div class="sg">
+<div><div class="lbl">\u5ba2\u6237\u7b7e\u5b57</div><div class="ln"></div><div class="dt">\u65e5\u671f\uff1a${printDate}</div></div>
+<div><div class="lbl">\u7ef4\u4fee\u5e08\u5085\u7b7e\u5b57</div><div class="ln"></div><div class="dt">\u65e5\u671f\uff1a${printDate}</div></div>
+<div><div class="lbl">\u5e97\u94fa\u76d6\u7ae0</div><div class="ln"></div><div class="dt">\u65e5\u671f\uff1a${printDate}</div></div>
+</div>
+</div></div>
+<div class="ft">${s.storeAddress} &nbsp;|&nbsp; \u7535\u8bdd\uff1a${s.storePhone} &nbsp;|&nbsp; \u7f16\u53f7\uff1a${order.orderNo}</div>
+<button class="bp no-print" onclick="window.print()">\u6253\u5370\u8ba2\u5355</button>
+</body></html>`);
+});
+
+
+
+// ========== 小票打印（58mm/80mm 热敏小票格式） ==========
+app.get('/order/:id/receipt-print', requireAuth, (req, res) => {
+  const data = readData();
+  const order = data.orders.find(o => o.id === req.params.id);
+  if (!order) return res.send('工单不存在');
+  const s = data.settings;
+  const parts = order.partsList || [];
+  const partsCost = order.partsCost || 0;
+  const laborFee = order.laborFee || 0;
+  const totalFee = order.totalFee || 0;
+  const now = new Date();
+  const printTime = now.getFullYear()+'/'+String(now.getMonth()+1).padStart(2,'0')+'/'+String(now.getDate()).padStart(2,'0')+' '+String(now.getHours()).padStart(2,'0')+':'+String(now.getMinutes()).padStart(2,'0');
+  const partsRows = parts.map((p,i) => `<div class="item"><span>${p.name}${p.spec?' ('+p.spec+')':''} x${p.quantity||1}</span><span class="r">¥${((parseInt(p.quantity)||1)*(parseFloat(p.unitPrice)||0)).toFixed(2)}</span></div>`).join('');
+  const paySt = order.paymentStatus==='已支付'?'✅ 已支付':order.paymentStatus||'⏳ 未支付';
+  const payClr = order.paymentStatus==='已支付'?'#16a34a':'#d97706';
+  res.send('<!DOCTYPE html><html><head><meta charset="UTF-8"><title>小票 '+order.orderNo+'</title><style>'+
+    '@page{margin:0;size:80mm auto}'+
+    '*{margin:0;padding:0;box-sizing:border-box}'+
+    'body{width:80mm;margin:0 auto;padding:8mm 4mm 4mm;font-family:"Courier New","PingFang SC",monospace;font-size:12px;color:#222;line-height:1.5}'+
+    '@media print{body{width:auto}}'+
+    '.hdr{text-align:center;padding-bottom:6px;border-bottom:1px dashed #ccc;margin-bottom:8px}'+
+    '.hdr .nm{font-size:16px;font-weight:700;letter-spacing:2px}'+
+    '.hdr .no{font-size:11px;color:#666;margin-top:2px;font-family:monospace}'+
+    '.hdr .addr{font-size:10px;color:#999;margin-top:1px}'+
+    '.div{border-top:1px dashed #ccc;margin:6px 0;padding-top:6px}'+
+    '.row{display:flex;justify-content:space-between;padding:2px 0;font-size:11px}'+
+    '.row .l{color:#666;min-width:52px}'+
+    '.row .v{text-align:right}'+
+    '.item{display:flex;justify-content:space-between;padding:2px 0 2px 4px;font-size:11px;border-bottom:1px dotted #eee}'+
+    '.item .r{font-weight:600}'+
+    '.fee{display:flex;justify-content:space-between;padding:3px 0;font-size:11px}'+
+    '.fee.t{font-size:14px;font-weight:700;color:#2563eb;border-top:2px solid #222;padding-top:6px;margin-top:2px}'+
+    '.pay{text-align:center;padding:6px 0;font-size:13px;color:'+payClr+';font-weight:700}'+
+    '.sg{display:flex;justify-content:space-between;margin-top:10px;padding-top:6px;border-top:1px dashed #ccc}'+
+    '.sg>div{text-align:center;flex:1}'+
+    '.sg .lb{font-size:9px;color:#999}'+
+    '.sg .ln{display:inline-block;width:80%;border-bottom:1px solid #666;margin-top:2px;height:20px}'+
+    '.ft{text-align:center;margin-top:8px;padding-top:6px;border-top:1px dashed #ccc;font-size:10px;color:#999}'+
+    '</style></head><body onload="window.print()">'+
+    '<div class="hdr"><div class="nm">'+s.storeName+'</div><div class="no">#'+order.orderNo+'</div><div class="addr">'+(s.storeAddress||'')+' | '+(s.storePhone||'')+'</div></div>'+
+    '<div class="row"><span class="l">客户</span><span>'+order.customerName+'</span></div>'+
+    '<div class="row"><span class="l">电话</span><span>'+order.customerPhone+'</span></div>'+
+    '<div class="row"><span class="l">设备</span><span>'+(order.deviceType||'-')+' '+(order.deviceModel||'')+'</span></div>'+
+    '<div class="row"><span class="l">类型</span><span>'+(order.repairType||'通用')+' | '+(order.technician||'-')+'</span></div>'+
+    '<div class="row"><span class="l">时间</span><span>'+printTime+'</span></div>'+
+    (order.faultDescription?'<div class="div"></div><div style="font-size:11px;color:#555;padding:2px 0">故障: '+order.faultDescription+'</div>':'')+
+    (parts.length?'<div class="div"></div>'+partsRows:'')+
+    '<div class="div"></div>'+
+    '<div class="fee"><span>配件费</span><span>¥'+partsCost.toFixed(2)+'</span></div>'+
+    '<div class="fee"><span>人工费</span><span>¥'+laborFee.toFixed(2)+'</span></div>'+
+    (order.couponDiscount ? '<div class="fee" style="color:#7c3aed"><span>优惠券抵扣</span><span>-¥'+(order.couponDiscount||0).toFixed(2)+'</span></div><div class="fee" style="font-size:9px;color:#999"><span>优惠码</span><span>'+(order.couponCode||'-')+'</span></div>' : '')+
+    '<div class="fee t"><span>合计</span><span>¥'+totalFee.toFixed(2)+'</span></div>'+
+    '<div class="pay">'+paySt+'</div>'+
+    (order.notes?'<div style="font-size:10px;color:#888;padding:4px 0;border-top:1px dotted #ccc;margin-top:4px">备注: '+order.notes+'</div>':'')+
+    '<div class="sg"><div><div class="lb">客户签字</div><div class="ln"></div></div><div><div class="lb">师傅签字</div><div class="ln"></div></div></div>'+
+    '<div class="ft">感谢您的信任与支持！</div>'+
+    '</body></html>');
+});
+
+
+
+// ========== 送货单打印 ==========
+app.get('/order/:id/delivery-print', requireAnyUser, (req, res) => {
+  const data = readData();
+  const order = data.orders.find(o => o.id === req.params.id) || (data.deliveries||[]).find(o => o.id === req.params.id);
+  if (!order || !order.delivery) return res.send('工单不存在或无送货信息');
+  const d = order.delivery;
+  const s = data.settings;
+  const storeName = s.storeName || '维修管理系统';
+  const now = new Date();
+  const printDate = now.getFullYear()+'年'+String(now.getMonth()+1).padStart(2,'0')+'月'+String(now.getDate()).padStart(2,'0')+'日';
+
+  // Build goods table rows from textarea items (one per line)
+  var goodsHtml = '';
+  if (d.items && typeof d.items === 'string') {
+    var lines = d.items.split('\n').filter(function(l){return l.trim()});
+    goodsHtml = lines.map(function(line, idx){
+      var item = line.trim();
+      var parts = item.split('|');
+      var name = parts[0] || item;
+      var qty = parts[1] || '1';
+      var price = parts[2] ? '¥'+(parseFloat(parts[2])||0).toFixed(2) : '-';
+      return '<tr><td class="b">'+(idx+1)+'</td><td>'+name+'</td><td class="c">'+qty+'</td><td class="c">'+price+'</td><td class="c">-</td></tr>';
+    }).join('');
+    // 合计行
+    var total = lines.reduce(function(s, l){var p=l.split('|');return s+(parseFloat(p[1])||1)*(parseFloat(p[2])||0);}, 0);
+    if (total > 0) {
+      var totalQty = lines.reduce(function(s, l){var p=l.split('|');return s+(parseFloat(p[1])||1);}, 0);
+      goodsHtml += '<tr style="background:#f8f8f8;font-weight:700"><td class="b"></td><td style="text-align:right;padding:7px 8px;border-bottom:1px solid #eee;font-size:13px">合计</td><td class="c">'+totalQty+'</td><td class="c" style="color:#2563eb">¥'+total.toFixed(2)+'</td><td class="c"></td></tr>';
+    }
+  } else if (d.items && Array.isArray(d.items)) {
+    goodsHtml = d.items.map(function(item, idx){
+      return '<tr><td class="b">'+(idx+1)+'</td><td>'+(item.name||'')+'</td><td class="c">'+(item.quantity||1)+'</td><td class="c">'+(item.note||'-')+'</td></tr>';
+    }).join('');
+  }
+
+  var style = `
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;background:#f1f5f9;padding:30px;color:#1e293b}
+@page{margin:10mm 12mm}
+.paper{max-width:210mm;margin:0 auto;background:#fff;border-radius:10px;box-shadow:0 2px 16px rgba(0,0,0,.05)}
+.inner{padding:32px 36px 24px}
+.top{display:flex;justify-content:space-between;align-items:flex-start;padding-bottom:16px;border-bottom:3px solid #1e293b;margin-bottom:20px}
+.tl .sn{font-size:20px;font-weight:700;color:#0f172a;letter-spacing:2px}
+.tl .si{font-size:11px;color:#94a3b8;margin-top:2px}
+.tr{text-align:right}
+.tr .tt{font-size:22px;font-weight:700;color:#2563eb;letter-spacing:4px}
+.tr .tn{font-size:11px;color:#64748b;margin-top:2px;font-family:monospace}
+.g{display:grid;grid-template-columns:1fr 1fr;border:1px solid #e2e8f0;border-radius:6px;overflow:hidden;margin-bottom:18px}
+.g>div{padding:7px 12px;font-size:13px;border-bottom:1px solid #f1f5f9;display:flex}
+.g>div:nth-last-child(-n+2){border-bottom:none}
+.g .k{color:#94a3b8;width:72px;flex-shrink:0;font-size:12px}
+.g .v{font-weight:600}
+.st{font-size:13px;font-weight:600;color:#0f172a;margin-bottom:8px;display:flex;align-items:center;gap:6px}
+.st::before{content:"";display:inline-block;width:3px;height:12px;background:#2563eb;border-radius:2px}
+.tb{width:100%;border-collapse:collapse;margin-bottom:14px;border:1px solid #e2e8f0;border-radius:6px;overflow:hidden}
+.tb th{padding:8px 10px;font-weight:600;color:#475569;background:#f8fafc;border-bottom:1px solid #e2e8f0;font-size:12px}
+.tb td{padding:7px 10px;border-bottom:1px solid #f1f5f9;font-size:13px}
+.tb .b{text-align:center;color:#64748b;font-size:12px}
+.tb .c{text-align:center}
+.nb{background:#fffbeb;border:1px solid #fde68a;border-radius:6px;padding:10px 14px;margin-bottom:16px;font-size:13px;color:#92400e}
+.sg{display:flex;justify-content:space-around;margin-top:28px;padding-top:16px;border-top:1px dashed #cbd5e1}
+.sg>div{text-align:center;min-width:140px}
+.sg .l{font-size:11px;color:#94a3b8;margin-bottom:2px}
+.sg .ln{display:inline-block;width:120px;border-bottom:1.5px solid #64748b;min-height:26px}
+.sg .d{font-size:10px;color:#94a3b8;margin-top:14px}
+.ft{background:#f8fafc;padding:10px 36px;text-align:center;font-size:10px;color:#94a3b8;border-top:1px solid #e2e8f0;line-height:1.6}
+.bp{display:block;width:180px;margin:16px auto 0;padding:10px 0;background:#1e293b;color:#fff;border:none;border-radius:8px;font-size:13px;font-weight:600;cursor:pointer}
+.bp:hover{background:#334155}
+@media print{body{background:#fff;padding:0}.paper{box-shadow:none;border-radius:0}.bp{display:none}.inner{padding:24px 28px 16px}}
+`.trim();
+
+  res.send('<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>送货单 - '+order.orderNo+'</title><style>'+style+'</style></head><body>'
+    +'<div class="paper"><div class="inner">'
+    +'<div class="top"><div class="tl"><div class="sn">'+storeName+'</div><div class="si">'+(s.storeAddress||'')+' | 电话：'+(s.storePhone||'')+'</div></div><div class="tr"><div class="tt">送货单</div><div class="tn">'+order.orderNo+'</div></div></div>'
+    +'<div class="g"><div><span class="k">客户姓名</span><span class="v">'+order.customerName+'</span></div><div><span class="k">联系电话</span><span class="v">'+(d.phone||order.customerPhone)+'</span></div><div style="grid-column:1/-1"><span class="k">送货地址</span><span class="v">'+(d.address||'—')+'</span></div><div><span class="k">送货师傅</span><span class="v">'+(d.technician||'—')+'</span></div><div><span class="k">送货时间</span><span class="v">'+(d.time?new Date(d.time).toLocaleString('zh-CN'):'—')+'</span></div></div>'
+    +(goodsHtml ? '<div class="st">货物清单</div><table class="tb"><thead><tr><th style="width:10%">序号</th><th>货物名称</th><th style="width:12%">数量</th><th style="width:18%">价格</th><th style="width:20%">备注</th></tr></thead><tbody>'+goodsHtml+'</tbody></table>' : '')
+    +(d.note ? '<div class="st">备注</div><div class="nb">'+d.note+'</div>' : '')
+    +'<div class="sg"><div><div class="l">客户签字</div><div class="ln"></div><div class="d">日期：'+printDate+'</div></div><div><div class="l">送货人签字</div><div class="ln"></div><div class="d">日期：'+printDate+'</div></div><div><div class="l">店铺章</div><div class="ln"></div><div class="d">日期：'+printDate+'</div></div></div>'
+    +'</div></div>'
+    +'<div class="ft">'+storeName+' | '+(s.storeAddress||'')+' | 电话：'+(s.storePhone||'')+' | 单号：'+order.orderNo+'<br>感谢您的信任与支持！本单一式两份，客户和店铺各执一份</div>'
+    +'<button class="bp no-print" onclick="window.print()">打印送货单</button>'
+  +'</body></html>');
+});
+
+
+
+
+
+// ========== 删除工单（移至回收站） ==========
+app.get('/order/:id/delete', requirePerm('order:*'), (req, res) => {
+  const data = readData();
+  const delOrder = data.orders.find(o => o.id === req.params.id) || (data.deliveries||[]).find(o => o.id === req.params.id);
+  if (delOrder) {
+    moveToTrash('order', delOrder, req.session.user, '订单号:'+(delOrder.orderNo||''));
+    const cust = data.customers.find(c => c.phone === delOrder.customerPhone);
+    if (cust) {
+      cust.orderCount = Math.max(0, (cust.orderCount||0) - 1);
+      if (delOrder.totalFee) cust.totalSpent = Math.max(0, (cust.totalSpent||0) - (delOrder.totalFee||0));
+    }
+  }
+  data.orders = data.orders.filter(o => o.id !== req.params.id);
+  data.deliveries = (data.deliveries||[]).filter(o => o.id !== req.params.id);
+  saveData(data);
+  if (delOrder) logAction(req.session.user.name, '删除工单(回收站)', '客户:'+(delOrder.customerName||'')+' 工单号:'+(delOrder.orderNo||''));
+  res.redirect('/orders');
+});
+
+// ========== 批量删除工单 ==========
+app.post('/api/batch-delete', requirePerm('order:*'), (req, res) => {
+  const data = readData();
+  const { ids } = req.body;
+  const before = data.orders.length;
+  const removed = data.orders.filter(o => (ids||[]).includes(o.id));
+  removed.forEach(function(o){
+    moveToTrash('order', o, req.session.user, '批量删除');
+    const cust = data.customers.find(c => c.phone === o.customerPhone);
+    if (cust) {
+      cust.orderCount = Math.max(0, (cust.orderCount||0) - 1);
+      if (o.totalFee) cust.totalSpent = Math.max(0, (cust.totalSpent||0) - (o.totalFee||0));
+    }
+  });
+  data.orders = data.orders.filter(o => !(ids||[]).includes(o.id));
+  saveData(data);
+  logAction(req.session.user.name, '批量删除(回收站)', (before-data.orders.length)+'个工单');
+  res.json({message:'已移至回收站 '+(before - data.orders.length)+' 个工单'});
+});
+
+// ========== 回收站 ==========
+app.get('/trash', requireAdmin, (req, res) => {
+  const data = readData();
+  const trash = data.trash || [];
+  const types = req.query.type;
+  const filtered = types ? trash.filter(t => t.type === types) : trash;
+  const typeOptions = [...new Set(trash.map(t => t.type))];
+  const rows = filtered.sort((a,b) => new Date(b.deletedAt) - new Date(a.deletedAt)).map(t => {
+    const info = t.data.orderNo || t.data.name || t.data.customerName || t.data.deviceType || t.id;
+    return '<tr class="border-b hover:bg-slate-50"><td class="px-4 py-3"><span class="badge bg-slate-100 text-slate-700 text-xs">'+t.type+'</span></td>'+
+      '<td class="px-4 py-3 text-sm">'+sanitize(String(info).slice(0,40))+'</td>'+
+      '<td class="px-4 py-3 text-xs text-slate-500">'+t.deletedBy+'</td>'+
+      '<td class="px-4 py-3 text-xs text-slate-500">'+new Date(t.deletedAt).toLocaleString('zh-CN')+'</td>'+
+      '<td class="px-4 py-3 flex gap-1">'+
+      '<button onclick="restoreTrash(\''+t.id+'\')" class="text-xs px-2 py-1 bg-green-100 text-green-700 rounded hover:bg-green-200">恢复</button>'+
+      '<button onclick="purgeTrash(\''+t.id+'\')" class="text-xs px-2 py-1 bg-red-100 text-red-700 rounded hover:bg-red-200">彻底删除</button>'+
+      '</td></tr>';
+  }).join('');
+  const typeFilter = '<select onchange="if(this.value)location.href=\'/trash?type=\'+this.value;else location.href=\'/trash\'" class="border rounded-lg px-3 py-2 text-sm"><option value="">全部类型</option>'+typeOptions.map(t => '<option value="'+t+'" '+(t===types?'selected':'')+'>'+t+'</option>').join('')+'</select>';
+  res.send(html('回收站', `
+    <div class="max-w-6xl mx-auto">
+      <div class="flex items-center justify-between mb-6">
+        <div><h1 class="page-title">回收站</h1><p class="text-slate-500">共 ${trash.length} 项，仅管理员可操作</p></div>
+        <div class="flex gap-2 items-center">
+          ${typeFilter}
+          <button onclick="if(confirm('确认清空回收站？不可恢复！'))fetch('/api/trash/purge-all',{method:'POST'}).then(r=>r.json()).then(d=>{alert(d.message);location.reload()})" class="px-4 py-2 bg-red-600 text-white rounded-lg text-sm hover:bg-red-500">清空回收站</button>
+        </div>
+      </div>
+      ${rows ? '<div class="bg-white rounded-xl border overflow-hidden"><table class="w-full"><thead><tr class="bg-slate-50 text-xs text-slate-500 uppercase tracking-wider"><th class="px-4 py-3 text-left">类型</th><th class="px-4 py-3 text-left">内容</th><th class="px-4 py-3 text-left">删除者</th><th class="px-4 py-3 text-left">删除时间</th><th class="px-4 py-3 text-left">操作</th></tr></thead><tbody>'+rows+'</tbody></table></div>' : '<div class="text-center py-20 text-slate-400"><p class="text-6xl mb-4">\ud83d\uddd1\ufe0f</p><p>回收站是空的</p></div>'}
+    </div>
+    <script>
+    function restoreTrash(id){if(!confirm('确认恢复此项？'))return;fetch('/api/trash/restore',{method:'POST',headers:{'Content-Type':'application/json','x-csrf-token':getCsrfToken()},body:JSON.stringify({id:id})}).then(r=>r.json()).then(d=>{alert(d.message);location.reload()})}
+    function purgeTrash(id){if(!confirm('确认永久删除？不可恢复！'))return;fetch('/api/trash/purge',{method:'POST',headers:{'Content-Type':'application/json','x-csrf-token':getCsrfToken()},body:JSON.stringify({id:id})}).then(r=>r.json()).then(d=>{alert(d.message);location.reload()})}
+    </script>`, req.session.user));
+});
+
+// 恢复
+app.post('/api/trash/restore', requireAdmin, (req, res) => {
+  const data = readData();
+  if (!data.trash) return res.json({message:'回收站为空'});
+  const idx = data.trash.findIndex(t => t.id === req.body.id);
+  if (idx < 0) return res.json({message:'未找到该项'});
+  const entry = data.trash[idx];
+  const item = entry.data;
+  const typeMap = { 'order':'orders', 'delivery':'deliveries', 'technician':'technicians',
+    'part':'parts', 'customer':'customers', 'supplier':'suppliers', 'user':'users',
+    'bulletin':'bulletins', 'quotation':'quotations', 'purchase':'purchases',
+    'store':'stores', 'transfer':'transfers', 'knowledge':'knowledge', 'message':'messages' };
+  const key = typeMap[entry.type];
+  if (key && data[key]) {
+    if (!data[key].find(i => i.id === item.id)) data[key].push(item);
+  } else {
+    return res.json({message:'未知类型: '+entry.type});
+  }
+  data.trash.splice(idx, 1);
+  saveData(data);
+  logAction(req.session.user.name, '恢复', entry.type+' '+entry.id);
+  res.json({message:'已恢复'});
+});
+
+// 彻底删除单项
+app.post('/api/trash/purge', requireAdmin, (req, res) => {
+  const data = readData();
+  if (!data.trash) return res.json({message:'回收站为空'});
+  const idx = data.trash.findIndex(t => t.id === req.body.id);
+  if (idx < 0) return res.json({message:'未找到该项'});
+  const entry = data.trash.splice(idx, 1)[0];
+  saveData(data);
+  logAction(req.session.user.name, '永久删除', entry.type+' '+entry.id);
+  res.json({message:'已永久删除'});
+});
+
+// 清空回收站
+app.post('/api/trash/purge-all', requireAdmin, (req, res) => {
+  const data = readData();
+  const count = (data.trash||[]).length;
+  data.trash = [];
+  saveData(data);
+  logAction(req.session.user.name, '清空回收站', count+' 项');
+  res.json({message:'已清空 '+count+' 项'});
+});
+
 
 // ========== 启动 ==========
 // 获取局域网IP

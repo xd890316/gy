@@ -3,6 +3,7 @@ module.exports = function(app, H) {
 
 // 使用 app.js 注入的辅助函数
 const { requirePerm, readData, saveData, logAction, html } = H;
+const crypto = require('crypto');
 
 // 销售列表
 app.get('/sales', requirePerm('sale:view'), function(req, res) {
@@ -41,7 +42,8 @@ app.get('/sale/create', requirePerm('sale:create'), function(req, res) {
   h += 'function addItem(id,n,sp,u,q,pr,co){var t=document.getElementById("saleItems");var r=t.insertRow();var h="<td>"+(t.rows.length)+"</td>";n=n.replace(/\'/g,"&#39;").replace(/\"/g,"&quot;");sp=sp.replace(/\'/g,"&#39;").replace(/\"/g,"&quot;");h+="<td><input type=hidden name=partId value=\'"+id+"\'><input name=itemName value=\'"+n+"\'></td>";h+="<td><input name=itemSpec value=\'"+sp+"\'></td>";h+="<td><input name=itemUnit value=\'"+u+"\' class=text-center></td>";h+="<td><input name=itemQty value=\'"+q+"\' min=1 class=text-center onchange=calc()></td>";h+="<td><input name=itemPrice value=\'"+pr+"\' step=0.01 class=text-right onchange=calc()></td>";h+="<td><input name=itemCost value=\'"+co+"\' step=0.01 class=text-right></td>";h+="<td class=text-right id=sub0>0.00</td>";h+="<td><button type=button onclick=this.parentElement.parentElement.remove();calc() class=text-red-400>x</button></td>";r.innerHTML=h;calc()}';
   h += 'function calc(){var s=0,p=0,q=0;document.querySelectorAll("#saleItems tr").forEach(function(r){var qt=parseFloat(r.querySelector("[name=itemQty]").value)||1;var pr=parseFloat(r.querySelector("[name=itemPrice]").value)||0;var co=parseFloat(r.querySelector("[name=itemCost]").value)||0;var l=qt*pr;s+=l;p+=qt*(pr-co);q+=qt;var sub=r.querySelector("td:nth-child(8)");if(sub)sub.textContent=l.toFixed(2)});document.getElementById("itemC").textContent=document.querySelectorAll("#saleItems tr").length;document.getElementById("totalQty").textContent=q;document.getElementById("saleTotal").textContent=s.toFixed(2);document.getElementById("saleProfit").textContent=p.toFixed(2)}';
   h += 'document.querySelector("form").onsubmit=function(){var items=[];document.querySelectorAll("#saleItems tr").forEach(function(r){var id=r.querySelector("[name=partId]").value;var n=r.querySelector("[name=itemName]").value.trim();if(n)items.push({partId:id,name:n,spec:r.querySelector("[name=itemSpec]").value||"",unit:r.querySelector("[name=itemUnit]").value||"个",qty:parseInt(r.querySelector("[name=itemQty]").value)||1,unitPrice:parseFloat(r.querySelector("[name=itemPrice]").value)||0,cost:parseFloat(r.querySelector("[name=itemCost]").value)||0})});if(items.length===0){alert("请至少添加一个商品");return false}var inp=document.createElement("input");inp.type="hidden";inp.name="itemsJson";inp.value=JSON.stringify(items);this.appendChild(inp)}';
-  h += '</script></div>';
+  h += 'function applyCoupon(){var cd=document.getElementById("saleCouponCode").value.trim();if(!cd)return;fetch("/api/coupon/validate",{method:"POST",headers:{"Content-Type":"application/json","x-csrf-token":getCsrfToken()},body:JSON.stringify({code:cd,amount:0})}).then(function(r){return r.json()}).then(function(d){var el=document.getElementById("saleCouponResult");el.classList.remove("hidden");if(d.valid){el.innerHTML="<span class=\'text-green-600 text-sm\'>\\u2705 "+d.message+"</span>";el.className="mt-2";document.getElementById("saleCouponCodeHidden").value=cd;document.getElementById("saleCouponDiscount").value=d.discount}else{el.innerHTML="<span class=\'text-red-500 text-sm\'>\\u274c "+d.message+"</span>";el.className="mt-2";document.getElementById("saleCouponCodeHidden").value="";document.getElementById("saleCouponDiscount").value="0"}})}';
+h += '</script></div>';
   res.send(html('新建销售', h, req.session.user));
 });
 
@@ -66,9 +68,28 @@ app.post('/api/sale/create', requirePerm('sale:create'), function(req, res) {
       if (part) { part.quantity = Math.max(0, (part.quantity||0) - it.qty); }
     });
     data.sales = data.sales || [];
-    data.sales.push({id:Date.now().toString(),saleNo:no,customerName:req.body.customerName||'',customerPhone:req.body.customerPhone||'',items,totalAmount,totalProfit,payment:req.body.payment||'现金',notes:req.body.notes||'',createdAt:new Date().toISOString(),createdBy:req.session.user.name});
+    data.sales.push({id:Date.now().toString(),saleNo:no,customerName:req.body.customerName||'',customerPhone:req.body.customerPhone||'',items,totalAmount:finalAmount,totalProfit,payment:req.body.payment||'现金',notes:req.body.notes||'',couponCode:couponCode,couponDiscount:couponDiscount,createdAt:new Date().toISOString(),createdBy:req.session.user.name});
+        // 优惠券处理
+    var couponCode = req.body.couponCode || '';
+    var couponDiscount = parseFloat(req.body.couponDiscount) || 0;
+    var finalAmount = Math.max(0, totalAmount - couponDiscount);
+    if (couponCode && couponDiscount > 0) {
+      try {
+        var couponData = readData();
+        var inputHash = crypto.createHash('sha256').update(couponCode.toUpperCase()).digest('hex');
+        var coupon = (couponData.coupons||[]).find(function(c){return (c.codeHash||'') === inputHash});
+        if (coupon && (coupon.useCount||0) < (coupon.maxUses||99999) && (!coupon.expiresAt || new Date(coupon.expiresAt) > new Date())) {
+          coupon.useCount = (coupon.useCount||0) + 1;
+          if (!Array.isArray(coupon.useLog)) coupon.useLog = [];
+          coupon.useLog.push({ usedBy: req.session.user.name, usedAt: new Date().toISOString(), type: 'discount', value: couponDiscount, discount: couponDiscount, orderNo: no });
+          coupon.totalDiscount = (coupon.totalDiscount||0) + couponDiscount;
+          coupon.freeServiceCount = (coupon.freeServiceCount||0) + (coupon.type === 'count' ? 1 : 0);
+          data.coupons = couponData.coupons;
+        }
+      } catch(e) { console.error('[优惠券] 销售单自动核销失败:', e.message); }
+    }
     saveData(data);
-    logAction(req.session.user.name, '创建销售', '销售单 '+no+' 金额 ¥'+totalAmount.toFixed(2));
+    logAction(req.session.user.name, '创建销售', '销售单 '+no+' 金额 ¥'+finalAmount.toFixed(2)+(couponDiscount>0?' (优惠券抵扣 ¥'+couponDiscount.toFixed(2)+')':''));
     res.redirect('/sales');
   } catch(e) { console.error('[销售错误]', e); res.status(500).send('创建失败'); }
 });

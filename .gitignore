@@ -35,3 +35,4 @@ data/data.*.json
 .app_version
 Thumbs.db
 .DS_Store
+fix_sales_coupon.py

@@ -739,13 +739,10 @@ function doAutoBackup() {
   } catch(e) { console.error('[备份失败]', e.message); }
 }
 
-// 首次启动立即备份一次
-doAutoBackup();
-// 每天12:00自动备份一次（检查间隔60秒）
+// 每天10:00和18:00自动备份（检查间隔60秒）
 setInterval(() => {
   const h = new Date().getHours();
-  const m = new Date().getMinutes();
-  if (h === 12 && m === 0) doAutoBackup();
+  if (h === 10 || h === 18) doAutoBackup();
 }, 60000);
 
 // ===== 本地资源变量（启动时检查一次） =====

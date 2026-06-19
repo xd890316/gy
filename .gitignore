@@ -36,3 +36,5 @@ data/data.*.json
 Thumbs.db
 .DS_Store
 fix_sales_coupon.py
+backups/
+routes/backup/

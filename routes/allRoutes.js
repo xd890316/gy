@@ -7647,8 +7647,6 @@ setInterval(() => {
   const h = new Date().getHours();
   if (h === 10 || h === 18) doBackup();
 }, 60000);
-// 启动后立即执行一次备份
-setTimeout(doBackup, 10000);
 
 // ===== 进程级未捕获异常处理 =====
 process.on('uncaughtException', (err) => {

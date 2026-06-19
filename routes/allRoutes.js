@@ -7611,23 +7611,28 @@ Object.keys(ifaces).forEach(ifname => {
   });
 });
 
-// ===== 每日自动备份 =====
-setInterval(() => {
+// ===== 自动备份（每天早上10点和下午6点） =====
+function doBackup() {
   try {
     const backupDir = path.join(__dirname, 'backup');
     if (!fs.existsSync(backupDir)) fs.mkdirSync(backupDir, { recursive: true });
-    const date = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    const now = new Date();
+    const date = now.toISOString().slice(0, 10).replace(/-/g, '');
+    const hour = String(now.getHours()).padStart(2, '0');
+    const stamp = date + '_' + hour + '00';
     // 备份 SQLite 数据库文件
     try {
       const dbFile = path.join(__dirname, 'data', 'system.db');
-      const dbBak = path.join(backupDir, 'system_db_' + date + '.db');
-      if (fs.existsSync(dbFile) && !fs.existsSync(dbBak)) {
-        fs.copyFileSync(dbFile, dbBak);
-        console.log('[备份] SQLite: ' + dbBak);
+      if (fs.existsSync(dbFile)) {
+        const dbBak = path.join(backupDir, 'system_db_' + stamp + '.db');
+        if (!fs.existsSync(dbBak)) {
+          fs.copyFileSync(dbFile, dbBak);
+          console.log('[备份] SQLite: ' + dbBak);
+        }
       }
     } catch(ee) {}
     // 备份 JSON 全量数据
-    const jsonFile = path.join(backupDir, 'data_backup_' + date + '.json');
+    const jsonFile = path.join(backupDir, 'data_backup_' + stamp + '.json');
     if (!fs.existsSync(jsonFile)) {
       try {
         const data = readData();
@@ -7636,7 +7641,14 @@ setInterval(() => {
       } catch(ee) {}
     }
   } catch(e) { console.error('[备份] 失败:', e.message); }
-}, 86400000); // 每24小时检查一次
+}
+// 每分钟检查一次是否需要备份
+setInterval(() => {
+  const h = new Date().getHours();
+  if (h === 10 || h === 18) doBackup();
+}, 60000);
+// 启动后立即执行一次备份
+setTimeout(doBackup, 10000);
 
 // ===== 进程级未捕获异常处理 =====
 process.on('uncaughtException', (err) => {

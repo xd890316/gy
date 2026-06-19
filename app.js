@@ -745,6 +745,78 @@ setInterval(() => {
   if (h === 10 || h === 18) doAutoBackup();
 }, 60000);
 
+// ===== 备份管理页面 =====
+app.get('/backups', requireAdmin, (req, res) => {
+  const snaps = fs.readdirSync(BACKUP_DIR).filter(f => f.startsWith('snap_')).sort().reverse();
+  const rows = snaps.map(function(s) {
+    const dir = path.join(BACKUP_DIR, s);
+    var files = []; try { files = fs.readdirSync(dir); } catch(e) {}
+    var totalSize = 0;
+    files.forEach(function(f) { try { totalSize += fs.statSync(path.join(dir, f)).size; } catch(e) {} });
+    const dateStr = s.replace('snap_', '').replace('_', ' ');
+    const sizeStr = totalSize > 1024*1024 ? (totalSize/1024/1024).toFixed(1)+'MB' : totalSize > 1024 ? (totalSize/1024).toFixed(0)+'KB' : totalSize+'B';
+    return '<tr class="border-b hover:bg-slate-50"><td class="px-4 py-3 font-mono text-xs">'+dateStr+'</td><td class="px-4 py-3 text-xs text-slate-500">'+files.length+' 个文件</td><td class="px-4 py-3 text-xs text-slate-500">'+sizeStr+'</td><td class="px-4 py-3 flex gap-2"><button onclick="previewBackup(\''+s+'\')" class="text-xs px-2 py-1 bg-blue-100 text-blue-700 rounded hover:bg-blue-200">预览</button><button onclick="restoreBackup(\''+s+'\')" class="text-xs px-2 py-1 bg-amber-100 text-amber-700 rounded hover:bg-amber-200">恢复</button></td></tr>';
+  }).join('');
+  res.send(html('备份管理', '<div class="max-w-6xl mx-auto"><div class="flex items-center justify-between mb-6"><div><h1 class="text-2xl font-bold">备份管理</h1><p class="text-sm text-slate-500 mt-1">选择备份快照进行预览或恢复</p></div><button onclick="doBackupNow()" class="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-sm">立即备份</button></div><div class="bg-white rounded-xl border overflow-hidden"><table class="w-full text-sm"><thead><tr class="bg-slate-50 text-xs text-slate-500"><th class="px-4 py-3 text-left">快照时间</th><th class="px-4 py-3 text-left">文件数</th><th class="px-4 py-3 text-left">大小</th><th class="px-4 py-3 text-left">操作</th></tr></thead><tbody>'+(rows||'<tr><td colspan="4" class="px-4 py-12 text-center text-slate-400">暂无备份</td></tr>')+'</tbody></table></div></div><script>function doBackupNow(){if(!confirm("确认立即备份？"))return;fetch("/api/backup/now",{method:"POST"}).then(function(r){return r.json()}).then(function(d){alert(d.message);location.reload()})}function previewBackup(s){fetch("/api/backup/preview",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({snap:s})}).then(function(r){return r.json()}).then(function(d){if(d.error){alert(d.error);return}var h="<div class=\'text-left\'><p class=\'text-sm font-medium mb-2\'>"+d.snap+"</p><table class=\'w-full text-xs\'><thead><tr class=\'text-left text-slate-500\'><th class=\'px-2 py-1\'>文件</th><th class=\'px-2 py-1 text-right\'>大小</th></tr></thead><tbody>"+d.files.map(function(f){return "<tr class=\'border-b\'><td class=\'px-2 py-1\'>"+f.name+"</td><td class=\'px-2 py-1 text-right text-slate-500\'>"+f.size+"</td></tr>"}).join("")+"</tbody></table></div>";var m=document.createElement("div");m.innerHTML="<div class=\'fixed inset-0 bg-black/30 flex items-center justify-center z-50\' onclick=\'if(event.target===this)this.parentElement.remove()\'><div class=\'bg-white rounded-xl p-6 max-w-lg w-full max-h-[80vh] overflow-auto shadow-xl\'>"+h+"<button onclick=\'this.closest(\\"div.fixed\\").remove()\' class=\'mt-3 px-4 py-2 bg-slate-100 rounded-lg text-sm hover:bg-slate-200\'>关闭</button></div></div>";document.body.appendChild(m)});}function restoreBackup(s){if(!confirm("⚠️ 确认从 "+s+" 恢复？\\n\\n当前数据将先自动备份，然后被所选快照覆盖。\\n\\n此操作不可撤销！"))return;if(!confirm("再次确认：真的要恢复这个备份吗？"))return;fetch("/api/backup/restore",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({snap:s})}).then(function(r){return r.json()}).then(function(d){alert(d.message);location.reload()})}</script>', req.session.user));
+});
+
+// 立即备份
+app.post('/api/backup/now', requireAdmin, (req, res) => {
+  doAutoBackup();
+  res.json({message:'备份已完成'});
+});
+
+// 预览备份快照
+app.post('/api/backup/preview', requireAdmin, (req, res) => {
+  const snap = req.body.snap;
+  if (!snap) return res.json({error:'参数错误'});
+  const dir = path.join(BACKUP_DIR, snap);
+  if (!fs.existsSync(dir)) return res.json({error:'快照不存在'});
+  var files = []; try { files = fs.readdirSync(dir); } catch(e) { return res.json({error:'读取失败'}); }
+  var fileList = files.map(function(f) {
+    var st; try { st = fs.statSync(path.join(dir, f)); } catch(e) { st = {size:0}; }
+    var sz = st.size > 1024*1024 ? (st.size/1024/1024).toFixed(1)+'MB' : st.size > 1024 ? (st.size/1024).toFixed(0)+'KB' : st.size+'B';
+    return {name:f, size:sz};
+  });
+  res.json({snap:snap, files:fileList});
+});
+
+// 恢复备份快照
+app.post('/api/backup/restore', requireAdmin, (req, res) => {
+  const snap = req.body.snap;
+  if (!snap) return res.json({message:'参数错误'});
+  const srcDir = path.join(BACKUP_DIR, snap);
+  if (!fs.existsSync(srcDir)) return res.json({message:'快照不存在'});
+  try {
+    // 1. 先备份当前数据（防止误操作丢失）
+    doAutoBackup();
+    // 2. 复制快照文件覆盖到数据目录
+    const files = fs.readdirSync(srcDir);
+    var count = 0;
+    files.forEach(function(f) {
+      const srcFile = path.join(srcDir, f);
+      if (f === 'system.db') {
+        fs.copyFileSync(srcFile, path.join(DATA_DIR, 'data', 'system.db'));
+        count++;
+      } else if (f.startsWith(SHARD_PREFIX) && f.endsWith('.json')) {
+        fs.copyFileSync(srcFile, path.join(DATA_DIR, f));
+        count++;
+      } else if (f === 'data.json') {
+        fs.copyFileSync(srcFile, path.join(DATA_DIR, f));
+        count++;
+      }
+    });
+    // 3. 清除缓存，强制下次读取新数据
+    _dataCache = null;
+    shardCache = {};
+    logAction(req.session.user.name, '恢复备份', '快照:'+snap+' 文件:'+count);
+    console.log('[备份恢复] 从 '+snap+' 恢复了 '+count+' 个文件');
+    res.json({message:'已从 '+snap+' 恢复 '+count+' 个文件，请重启服务使数据完全生效'});
+  } catch(e) {
+    res.json({message:'恢复失败: '+e.message});
+  }
+});
+
 // ===== 本地资源变量（启动时检查一次） =====
 const PUBLIC_DIR = path.join(__dirname, 'public');
 var tailwindSrc = fs.existsSync(path.join(__dirname, 'public/js/tailwind.js')) ? '/js/tailwind.js' : 'https://cdn.tailwindcss.com';

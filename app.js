@@ -193,116 +193,627 @@ function decryptMsg(encrypted, convKey) {
 }
 
 // ===== SQLite 存储引擎（兼容旧版 JSON 分片） =====
+const DATA_DIR = __dirname;
+const shardCache = {};
+const SHARD_PREFIX = 'data.shard.';
+function shardPath(name) { return path.join(DATA_DIR, SHARD_PREFIX + name + '.json'); }
+
+// 读缓存：2秒内重复读取命中缓存
+var _dataCache = null;
+var _dataCacheTime = 0;
+var _dataCacheTTL = 2000; // 2秒
+
+// SQLite 数据库连接
+let _db = null;
+function getDb() {
+  if (_db) return _db;
+  try {
+    const Database = require('better-sqlite3');
+    _db = new Database(path.join(DATA_DIR, 'data', 'system.db'));
+    _db.pragma('journal_mode = WAL');
+    _db.pragma('busy_timeout = 5000');
+    return _db;
+  } catch(e) {
+    return null;
+  }
+}
+
+// 分片 → SQLite 表名映射
+const SHARD_TO_TABLE = {
+  'orders': 'orders', 'customers': 'customers', 'parts': 'parts',
+  'suppliers': 'suppliers', 'technicians': 'technicians', 'users': 'users',
+  'deliveries': 'deliveries', 'quotations': 'quotations', 'purchases': 'purchases',
+  'transfers': 'transfers', 'knowledge': 'knowledge', 'messages': 'messages',
+  'bulletins': 'bulletins', 'attendance': 'attendance',
+  'activityLog': 'activity_log', 'coupons': 'coupons', 'followups': 'followups',
+};
+
+// 从 SQLite 加载数据，JSON 作 fallback
+function loadFromSQLite(table) {
+  const db = getDb();
+  if (!db) return null;
+  try {
+    const rows = db.prepare(`SELECT * FROM ${table}`).all();
+    // 解析 JSON 字段
+    return rows.map(r => {
+      const obj = {};
+      for (const [k, v] of Object.entries(r)) {
+        // SQLite 字段名 → 驼峰（优先用映射表，其次自动转换）
+        var camelKey = SQL_TO_JSON_FIELDS[k] || k.replace(/_([a-z])/g, function(m, c) { return c.toUpperCase(); });
+        // 尝试解析 JSON 字符串字段（包括空数组 []）
+        if (typeof v === 'string' && (v.startsWith('[') || v.startsWith('{'))) {
+          try { obj[camelKey] = JSON.parse(v); } catch(e) { obj[camelKey] = v; }
+        } else {
+          obj[camelKey] = v;
+        }
+      }
+      return obj;
+    });
+  } catch(e) {
+    console.error('[SQLite] 加载 ' + table + ' 失败:', e.message);
+    return null;
+  }
+}
+
+// 加载设置（键值对）
+function loadSettingsFromSQLite() {
+  const db = getDb();
+  if (!db) return null;
+  try {
+    const rows = db.prepare('SELECT key, value FROM settings').all();
+    const s = {};
+    rows.forEach(r => {
+      try { s[r.key] = JSON.parse(r.value); } catch(e) { s[r.key] = r.value; }
+    });
+    return s;
+  } catch(e) {
+    return null;
+  }
+}
+
+function loadShard(name) {
+  // 1. 优先从 SQLite 加载
+  if (name === 'core') {
+    // core 特殊处理：从 SQLite 的多张表读取
+    const db = getDb();
+    if (db) {
+      const result = { users: [], settings: {}, technicians: [], stores: [], wechatBindings: [] };
+      // 加载设置
+      const sets = loadSettingsFromSQLite();
+      if (sets) result.settings = sets;
+      // 加载用户、师傅、门店
+      ['users', 'technicians', 'stores'].forEach(t => {
+        const data = loadFromSQLite(t);
+        if (data) result[t] = data;
+      });
+      // 只在 SQLite 有完整数据时使用（至少有用户数据）
+      if (result.users.length > 0) {
+        shardCache.core = result;
+        return result;
+      }
+      // SQLite 数据不完整，回退 JSON
+    }
+  } else if (SHARD_TO_TABLE[name]) {
+    const data = loadFromSQLite(SHARD_TO_TABLE[name]);
+    if (data !== null && data.length > 0) {
+      shardCache[name] = data;
+      return data;
+    }
+  }
+
+  // 2. SQLite 不可用或无数据，回退 JSON 分片
+  if (shardCache[name] !== undefined) return shardCache[name];
+  const fp = shardPath(name);
+  if (!fs.existsSync(fp)) {
+    shardCache[name] = (name === 'settings' || name === 'core') ? {} : [];
+    return shardCache[name];
+  }
+  try {
+    const raw = fs.readFileSync(fp, 'utf-8');
+    const plain = decrypt(raw.slice(1));
+    shardCache[name] = JSON.parse(plain);
+    return shardCache[name];
+  } catch(e) {
+    console.error('[分片] 加载失败 ' + name, e.message);
+    shardCache[name] = (name === 'core') ? {} : [];
+    return shardCache[name];
+  }
+}
+
+// 保存到 SQLite + 同时保留 JSON 分片（双写安全）
+function saveShard(name) {
+  const data = shardCache[name];
+  if (data === undefined) return;
+
+  // 1. 写入 SQLite
+  const db = getDb();
+  if (db) {
+    try {
+      if (name === 'core') {
+        // core: 分别保存到 settings, users, technicians, stores
+        if (data.settings) {
+          const upsert = db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)');
+          const tx = db.transaction(() => {
+            Object.entries(data.settings).forEach(([k, v]) => {
+              upsert.run(k, typeof v === 'object' ? JSON.stringify(v) : String(v));
+            });
+          });
+          tx();
+        }
+        ['users', 'technicians', 'stores'].forEach(t => {
+          if (data[t]) saveArrayToSQLite(db, t, data[t]);
+        });
+      } else if (SHARD_TO_TABLE[name]) {
+        saveArrayToSQLite(db, SHARD_TO_TABLE[name], data);
+      }
+    } catch(e) {
+      console.error('[SQLite] 保存 ' + name + ' 失败:', e.message);
+    }
+  }
+
+  // 2. 同时写入 JSON 分片（安全兜底）
+  const plain = JSON.stringify(data);
+  const enc = '\uFEFF' + encrypt(plain);
+  const fp = shardPath(name);
+  const tmp = fp + '.tmp';
+  try {
+    fs.writeFileSync(tmp, enc, 'utf-8');
+    fs.renameSync(tmp, fp);
+  } catch(e) {
+    console.error('[分片] JSON写入失败 ' + name, e.message);
+  }
+}
+
+// 批量写入 SQLite 表（全量替换）
+// JSON字段 → SQLite字段 映射
+const JSON_TO_SQL_FIELDS = {
+  'createdAt': 'created_at',
+  'updatedAt': 'updated_at',
+  'completedAt': 'completed_at',
+  'orderNo': 'order_no',
+  'customerName': 'customer_name',
+  'customerPhone': 'customer_phone',
+  'deviceType': 'device_type',
+  'deviceModel': 'device_model',
+  'devicePassword': 'device_password',
+  'faultDescription': 'fault_description',
+  'repairType': 'repair_type',
+  'partsCost': 'parts_cost',
+  'laborFee': 'labor_fee',
+  'totalFee': 'total_fee',
+  'useCustomPrice': 'use_custom_price',
+  'customTotalPrice': 'custom_total_price',
+  'paymentMethod': 'payment_method',
+  'paymentStatus': 'payment_status',
+  'ratingNote': 'rating_note',
+  'warrantyEndDate': 'warranty_end_date',
+  'shareToken': 'share_token',
+  'orderType': 'order_type',
+  'storeId': 'store_id',
+  'store_id': 'store_id',
+  'orderId': 'order_id',
+  'quotationNo': 'quotation_no',
+  'totalAmount': 'total_amount',
+  'purchaseNo': 'purchase_no',
+  'supplierName': 'supplier_name',
+  'paymentAmount': 'payment_amount',
+  'transferNo': 'transfer_no',
+  'fromStore': 'from_store',
+  'toStore': 'to_store',
+  'receiptCode': 'receipt_code',
+  'receivedBy': 'received_by',
+  'createdBy': 'created_by',
+  'viewCount': 'view_count',
+  'validUntil': 'valid_until',
+  'codeHash': 'code_hash',
+  'minAmount': 'min_amount',
+  'maxUses': 'max_uses',
+  'useCount': 'use_count',
+  'useLog': 'use_log',
+  'expiresAt': 'expires_at',
+  'totalSpent': 'total_spent',
+  'orderCount': 'order_count',
+  'unitPrice': 'unit_price',
+  'serialNumbers': 'serial_numbers',
+  'storeName': 'store_name',
+  'convKey': 'conv_key',
+  'userName': 'user_name',
+  'wechatBindings': 'wechat_bindings',
+  // activity_log 字段映射（JSON→SQLite）
+  'user': 'operator',
+  'time': 'created_at',
+  // messages 字段映射
+  'senderName': 'from_user',
+  'timestamp': 'created_at',
+  'target': 'to_user',
+};
+
+// 构建 SQL → JSON 反向映射（放在 JSON_TO_SQL_FIELDS 之后）
+const SQL_TO_JSON_FIELDS = {};
+for (var jk in JSON_TO_SQL_FIELDS) {
+  SQL_TO_JSON_FIELDS[JSON_TO_SQL_FIELDS[jk]] = jk;
+}
+
+function saveArrayToSQLite(db, table, items) {
+  if (!Array.isArray(items)) return;
+  // 获取表字段
+  let cols;
+  try {
+    cols = db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name);
+  } catch(e) { return; }
+  if (cols.length === 0) return;
+
+  // 构建反向映射：SQLite字段 → 可能的JSON字段名
+  function getJSONValue(item, sqlCol) {
+    // 1. 直接匹配
+    if (item[sqlCol] !== undefined) return item[sqlCol];
+    // 2. 通过映射表查找
+    for (var jsonKey in JSON_TO_SQL_FIELDS) {
+      if (JSON_TO_SQL_FIELDS[jsonKey] === sqlCol && item[jsonKey] !== undefined) {
+        return item[jsonKey];
+      }
+    }
+    // 3. 尝试驼峰转换
+    var parts = sqlCol.split('_');
+    var camelKey = parts[0] + parts.slice(1).map(function(p){return p[0].toUpperCase()+p.slice(1)}).join('');
+    if (item[camelKey] !== undefined) return item[camelKey];
+    return undefined;
+  }
+
+  // 清空旧数据 + 批量插入
+  const tx = db.transaction(() => {
+    db.prepare(`DELETE FROM ${table}`).run();
+    if (items.length === 0) return;
+    const insert = db.prepare(`INSERT OR IGNORE INTO ${table} (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`);
+    items.forEach(item => {
+      const vals = cols.map(col => {
+        const v = getJSONValue(item, col);
+        return (Array.isArray(v) || (typeof v === 'object' && v !== null)) ? JSON.stringify(v) : v;
+      });
+      try { insert.run(...vals); } catch(e) {}
+    });
+  });
+  tx();
+}
+
+// 启动时自动同步：JSON → SQLite（若 SQLite 数据不完整）
+function autoSyncSQLite() {
+  const db = getDb();
+  if (!db) return;
+  try {
+    // 读取 JSON 分片数据（直接从文件读取，不依赖 shardCache）
+    function loadJSONShard(name) {
+      try {
+        const fp = shardPath(name);
+        if (!fs.existsSync(fp)) return null;
+        const raw = fs.readFileSync(fp, 'utf-8');
+        const plain = decrypt(raw.slice(1));
+        return JSON.parse(plain);
+      } catch(e) { return null; }
+    }
+    // 检查 SQLite 是否有数据
+    var tables = ['users','technicians','stores','orders','customers','parts','suppliers','coupons','deliveries','quotations','purchases','transfers','knowledge','messages','activity_log','followups'];
+    var needsSync = false;
+    tables.forEach(function(t) {
+      try {
+        var c = db.prepare('SELECT COUNT(*) as c FROM '+t).get();
+        if (c.c === 0) {
+          // 检查 JSON 是否有数据（从文件直接读取）
+          var shardName = ({'activity_log':'activityLog','users':'core','technicians':'core','stores':'core'})[t] || t;
+          var data = null;
+          if (shardName === 'core') {
+            var core = loadJSONShard('core');
+            if (core && t === 'users' && core.users && core.users.length > 0) needsSync = true;
+            if (core && t === 'technicians' && core.technicians && core.technicians.length > 0) needsSync = true;
+          } else {
+            data = loadJSONShard(shardName);
+            if (data && Array.isArray(data) && data.length > 0) needsSync = true;
+          }
+        }
+      } catch(e) {}
+    });
+    if (needsSync) {
+      console.log('[数据库] 检测到 JSON 数据未同步到 SQLite，正在同步...');
+      var count = 0;
+      tables.forEach(function(t) {
+        var shardName = ({'activity_log':'activityLog','users':'core','technicians':'core','stores':'core'})[t] || t;
+        var data = null;
+        if (shardName === 'core') {
+          var core = loadJSONShard('core');
+          if (core && ['users','technicians','stores'].includes(t) && core[t]) {
+            data = core[t];
+          }
+        } else {
+          data = loadJSONShard(shardName);
+        }
+        if (data && Array.isArray(data) && data.length > 0) {
+          saveArrayToSQLite(db, t, data);
+          count += data.length;
+        }
+      });
+      console.log('[数据库] 同步完成！共 ' + count + ' 条数据');
+      // 同步后清除 shardCache，下次读取从 SQLite 加载
+      tables.forEach(function(t) {
+        var shardName = ({'activity_log':'activityLog','users':'core','technicians':'core','stores':'core'})[t] || t;
+        delete shardCache[shardName];
+      });
+      delete shardCache.core;
+    }
+  } catch(e) {
+    console.error('[数据库] 自动同步失败:', e.message);
+  }
+}
+
+// 延迟执行自动同步（等启动完成后再执行）
+setTimeout(autoSyncSQLite, 2000);
+
+function migrateToShards() {
+  if (!fs.existsSync(DATA_FILE)) return;
+  try {
+    const content = fs.readFileSync(DATA_FILE, 'utf-8');
+    let oldData = content.startsWith('\uFEFF') ? JSON.parse(decrypt(content.slice(1))) : JSON.parse(content);
+    const shardMap = {
+      users:'core', settings:'core', technicians:'core', stores:'core', wechatBindings:'core',
+      parts:'parts', customers:'customers', orders:'orders',
+      deliveries:'deliveries', quotations:'quotations', purchases:'purchases',
+      messages:'messages', bulletins:'bulletins', suppliers:'suppliers',
+      activityLog:'activityLog', transfers:'transfers', knowledge:'knowledge', attendance:'attendance', sales:'sales'
+    };
+    for (const [key, shard] of Object.entries(shardMap)) {
+      if (oldData[key] !== undefined) {
+        if (shard === 'core') {
+          if (!shardCache.core) shardCache.core = {};
+          shardCache.core[key] = oldData[key];
+        } else {
+          shardCache[shard] = oldData[key];
+        }
+      }
+    }
+    for (const name of Object.keys(shardCache)) saveShard(name);
+    fs.renameSync(DATA_FILE, DATA_FILE + '.migrated.' + Date.now() + '.bak');
+    console.log('[数据库] 已迁移为分片存储 (' + Object.keys(shardCache).length + ' 分片)');
+  } catch(e) { console.error('[迁移失败]', e.message); }
+}
+
+function readData() {
+  // 缓存命中：2秒内返回缓存数据
+  var now = Date.now();
+  if (_dataCache && (now - _dataCacheTime) < _dataCacheTTL) return _dataCache;
+  const core = loadShard('core');
+  const result = {
+    users: core.users || [],
+    settings: core.settings || {},
+    technicians: core.technicians || [],
+    stores: core.stores || [],
+    orders: loadShard('orders'),
+    deliveries: loadShard('deliveries'),
+    quotations: loadShard('quotations'),
+    purchases: loadShard('purchases'),
+    parts: loadShard('parts'),
+    customers: loadShard('customers'),
+    messages: loadShard('messages'),
+    bulletins: loadShard('bulletins'),
+    suppliers: loadShard('suppliers'),
+    activityLog: loadShard('activityLog'),
+    transfers: loadShard('transfers'),
+    knowledge: loadShard('knowledge'),
+    attendance: loadShard('attendance'),
+    sales: loadShard('sales'),
+    wechatBindings: core.wechatBindings || [],
+    coupons: loadShard('coupons'),
+    followups: loadShard('followups'),
+    trash: loadShard('trash')
+  };
+  // 刷新权限缓存（支持自定义职位权限配置）
+  if (result.settings && result.settings.positionPerms) {
+    __cachedPerms = result.settings.positionPerms;
+  } else {
+    __cachedPerms = {};
+  }
+  migrateBulletins(result);
+  // 确保默认门店存在
+  if (!result.stores || result.stores.length === 0) {
+    result.stores = [{ id: 'default', name: '总店', address: '', phone: '', manager: '', createdAt: new Date().toISOString() }];
+    // 回写到core以便持久化
+    if (shardCache.core) shardCache.core.stores = result.stores;
+    saveShard('core');
+  }
+  _dataCache = result;
+  _dataCacheTime = Date.now();
+  return result;
+}
+
+function saveData(data) {
+  // 写入时清除读缓存
+  _dataCache = null;
+  shardCache.core = { users: data.users||[], settings: data.settings||{}, technicians: data.technicians||[], stores: data.stores||[], wechatBindings: data.wechatBindings||[] };
+  saveShard('core');
+  ['orders','deliveries','quotations','purchases','parts','customers','messages','bulletins','suppliers','activityLog','transfers','knowledge','attendance','sales','coupons','followups','trash'].forEach(n => {
+    if (data[n] !== undefined) { shardCache[n] = data[n]; saveShard(n); }
+  });
+}
+
+function autoCleanup() {
+  try {
+    const data = readData();
+    const now = new Date();
+    let c = 0;
+    const ml = (data.messages||[]).length;
+    data.messages = (data.messages||[]).filter(m => (now - new Date(m.timestamp)) < 30*86400000);
+    c += ml - data.messages.length;
+    const al = (data.activityLog||[]).length;
+    data.activityLog = (data.activityLog||[]).filter(l => (now - new Date(l.time)) < 90*86400000);
+    c += al - data.activityLog.length;
+    const ol = (data.orders||[]).length;
+    data.orders = (data.orders||[]).filter(o => o.status !== '已完成' || (now - new Date(o.createdAt)) < 365*86400000);
+    c += ol - data.orders.length;
+    if (c > 0) { saveData(data); console.log('[自动清理] 清理 ' + c + ' 条'); }
+  } catch(e) {}
+}
+
+if (fs.existsSync(DATA_FILE)) migrateToShards();
+autoCleanup();
+setInterval(autoCleanup, 86400000);
+
+// 迁移旧版 settings.bulletin 到 bulletins 数组
+function migrateBulletins(data) {
+  if (data.settings && data.settings.bulletin && !(data.bulletins && data.bulletins.length > 0)) {
+    const old = data.settings.bulletin;
+    delete data.settings.bulletin;
+    if (!data.bulletins) data.bulletins = [];
+    if (old.trim()) {
+      data.bulletins.push({ id: Date.now().toString(), content: old.trim(), createdAt: new Date().toISOString(), active: true });
+    }
+  }
+  if (!data.bulletins) data.bulletins = [];
+  // 迁移旧版送货单从 orders 到 deliveries
+  if (!data.deliveries) data.deliveries = [];
+  // 确保旧数据有 delivery 字段
+  data.deliveries.forEach(function(d){ if(!d.delivery) d.delivery = {}; });
+  const oldDels = (data.orders||[]).filter(o => o.orderType === 'delivery');
+  if (oldDels.length > 0) {
+    oldDels.forEach(o => {
+      if (!data.deliveries.find(d => d.id === o.id)) {
+        data.deliveries.push(o);
+      }
+    });
+    data.orders = data.orders.filter(o => o.orderType !== 'delivery');
+  }
+}
+
+// 首次初始化
+function initData() {
+  // 检查是否已有分片文件或旧 data.json
+  const hasShards = fs.existsSync(shardPath('core')) || fs.existsSync(shardPath('orders'));
+  if (!fs.existsSync(DATA_FILE) && !hasShards) {
+    const data = {
+      users: [{ id: 'admin', username: 'admin', password: bcrypt.hashSync('admin123', 12), role: 'admin', name: '管理员', position: 'shop_manager', storeId: 'default' }],
+      orders: [], technicians: [], parts: [], customers: [],
+      deliveries: [],
+      purchases: [],
+      messages: [],
+      transfers: [], // 门店调货单
+      knowledge: [], // 维修知识库
+      attendance: [], // 员工考勤
+      sales: [], // 销售记录
+      stores: [{ id: 'default', name: '总店', address: '', phone: '', manager: '', createdAt: new Date().toISOString() }],
+      settings: { storeName: '电脑维修服务中心', storePhone: '010-88888888', storeAddress: '北京市朝阳区科技路88号', slaHours: 24, aiModel: 'deepseek-chat', aiApiKey: '', aiBaseUrl: 'https://api.deepseek.com', reportTitle: '电脑维修服务中心' },
+      bulletins: [],
+      storeParts: [], // 门店级别库存 [{partName,spec,storeId,quantity}]
+      wechatBindings: []
+    };
+    saveData(data);
+    console.log('[安全] 已创建分片数据文件');
+  }
+}
+initData();
 
 // ===== 自动备份 =====
 const BACKUP_DIR = path.join(__dirname, 'backups');
+const BACKUP_REMOTE_DIR = path.join(__dirname, 'backups-remote');
+const ENC_KEY_FILE = path.join(__dirname, 'secret.key');
+const ENC_ALGO = 'aes-256-cbc';
 if (!fs.existsSync(BACKUP_DIR)) fs.mkdirSync(BACKUP_DIR, { recursive: true });
+if (!fs.existsSync(BACKUP_REMOTE_DIR)) fs.mkdirSync(BACKUP_REMOTE_DIR, { recursive: true });
 
-// 同步加密备份到远程（默认仓库 backups-remote/ + 可选自定义仓库）
+function getEncKey() {
+  try {
+    if (fs.existsSync(ENC_KEY_FILE)) return fs.readFileSync(ENC_KEY_FILE, 'utf-8').trim();
+    const key = crypto.randomBytes(32).toString('hex');
+    fs.writeFileSync(ENC_KEY_FILE, key, 'utf-8');
+    console.log('[加密] 已生成新密钥: ' + ENC_KEY_FILE);
+    return key;
+  } catch(e) { console.error('[加密] 密钥错误:', e.message); return ''; }
+}
+
+function encryptFile(src, dest, key) {
+  const iv = crypto.randomBytes(16);
+  const cipher = crypto.createCipheriv(ENC_ALGO, Buffer.from(key, 'hex'), iv);
+  const dir = require('path').dirname(dest);
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(dest, Buffer.concat([iv, cipher.update(fs.readFileSync(src)), cipher.final()]));
+}
+
+function decryptFile(src, dest, key) {
+  try {
+    const data = fs.readFileSync(src);
+    const decipher = crypto.createDecipheriv(ENC_ALGO, Buffer.from(key, 'hex'), data.slice(0, 16));
+    const dir = require('path').dirname(dest);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(dest, Buffer.concat([decipher.update(data.slice(16)), decipher.final()]));
+    return true;
+  } catch(e) { console.error('[解密失败]', src, e.message); return false; }
+}
+
 function syncRemoteBackup(snapName, key) {
   try {
     const srcDir = path.join(BACKUP_DIR, snapName);
-    const destDir = path.join(BACKUP_REMOTE_DIR, snapName);
+    const dstDir = path.join(BACKUP_REMOTE_DIR, snapName);
     if (!fs.existsSync(srcDir)) return;
-    var count = 0;
+    var n = 0;
     fs.readdirSync(srcDir).forEach(function(f) {
       if (f === 'manifest.json') return;
-      encryptFile(path.join(srcDir, f), path.join(destDir, f + '.enc'), key);
-      count++;
+      encryptFile(path.join(srcDir, f), path.join(dstDir, f + '.enc'), key);
+      n++;
     });
-    console.log('[远程备份] 同步 ' + count + ' 个加密文件');
-    try {
-      const rd = readData();
-      const ru = rd.settings && rd.settings.backupRepoUrl;
-      if (ru) syncToCustomRepo(snapName, ru, rd.settings.backupRepoTok || '');
-    } catch(ee) { console.error('[自定义仓库] 同步失败:', ee.message); }
+    console.log('[远程备份] 同步 ' + n + ' 个文件');
+    try { var d = readData(); if (d.settings && d.settings.backupRepoUrl) syncToCustomRepo(snapName, d.settings.backupRepoUrl, d.settings.backupRepoTok||''); } catch(ee) {}
   } catch(e) { console.error('[远程备份失败]', e.message); }
 }
 
 function syncToCustomRepo(snapName, repoUrl, token) {
   try {
-    const authUrl = token ? repoUrl.replace('https://', 'https://' + token + '@') : repoUrl;
-    const tmpDir = path.join(__dirname, 'backups-custom-tmp');
-    if (!fs.existsSync(tmpDir)) fs.mkdirSync(tmpDir, { recursive: true });
-    if (!fs.existsSync(path.join(tmpDir, '.git'))) {
-      execCmd('git clone --depth=1 ' + authUrl + ' ' + tmpDir, {cwd: __dirname});
+    const aUrl = token ? repoUrl.replace('https://', 'https://' + token + '@') : repoUrl;
+    const tmp = path.join(__dirname, 'backups-custom-tmp');
+    if (!fs.existsSync(tmp)) fs.mkdirSync(tmp, { recursive: true });
+    if (!fs.existsSync(path.join(tmp, '.git'))) {
+      execCmd('git clone --depth=1 ' + aUrl + ' ' + tmp, {cwd:__dirname});
     } else {
-      execCmd('git pull --rebase', {cwd: tmpDir});
+      execCmd('git pull --rebase', {cwd:tmp});
     }
-    const srcDir = path.join(BACKUP_REMOTE_DIR, snapName);
-    if (!fs.existsSync(srcDir)) return;
-    const destDir = path.join(tmpDir, 'backups', snapName);
-    if (!fs.existsSync(destDir)) fs.mkdirSync(destDir, { recursive: true });
-    fs.readdirSync(srcDir).forEach(function(f) {
-      fs.copyFileSync(path.join(srcDir, f), path.join(destDir, f));
-    });
-    execCmd('git add -A', {cwd: tmpDir});
-    execCmd('git commit -m "backup ' + snapName + '" --allow-empty', {cwd: tmpDir});
-    execCmd('git push origin HEAD', {cwd: tmpDir});
-    console.log('[自定义仓库] 已推送备份');
+    var s = path.join(BACKUP_REMOTE_DIR, snapName);
+    if (!fs.existsSync(s)) return;
+    var d = path.join(tmp, 'backups', snapName);
+    if (!fs.existsSync(d)) fs.mkdirSync(d, { recursive: true });
+    fs.readdirSync(s).forEach(function(f) { fs.copyFileSync(path.join(s, f), path.join(d, f)); });
+    execCmd('git add -A', {cwd:tmp});
+    execCmd('git commit -m "backup ' + snapName + '" --allow-empty', {cwd:tmp});
+    execCmd('git push origin HEAD', {cwd:tmp});
+    console.log('[自定义仓库] 已推送');
   } catch(e) { console.error('[自定义仓库] 失败:', e.message); }
-}
-
-// 从自定义仓库获取备份列表
-function listCustomBackups() {
-  try {
-    const rd = readData();
-    const ru = rd.settings && rd.settings.backupRepoUrl;
-    if (!ru) return [];
-    const authUrl = ru.replace('https://', 'https://' + (rd.settings.backupRepoTok||'') + '@');
-    const tmpDir = path.join(__dirname, 'backups-custom-tmp');
-    if (!fs.existsSync(tmpDir)) fs.mkdirSync(tmpDir, { recursive: true });
-    if (!fs.existsSync(path.join(tmpDir, '.git'))) {
-      execCmd('git clone --depth=1 ' + authUrl + ' ' + tmpDir, {cwd: __dirname});
-    } else {
-      execCmd('git pull --rebase', {cwd: tmpDir});
-    }
-    const bakDir = path.join(tmpDir, 'backups');
-    if (!fs.existsSync(bakDir)) return [];
-    return fs.readdirSync(bakDir).filter(function(f) { return f.startsWith('snap_'); }).sort().reverse();
-  } catch(e) { console.error('[自定义仓库] 获取列表失败:', e.message); return []; }
 }
 
 function doAutoBackup() {
   try {
+    const encKey = getEncKey();
+    if (!encKey) { console.error('[备份] 无法获取加密密钥'); return; }
     const now = new Date();
     const ts = now.getFullYear() + '-' + String(now.getMonth()+1).padStart(2,'0') + '-' + String(now.getDate()).padStart(2,'0') + '_' + String(now.getHours()).padStart(2,'0') + '-' + String(now.getMinutes()).padStart(2,'0');
     const snapName = 'snap_' + ts;
     const bakDir = path.join(BACKUP_DIR, snapName);
-    const encKey = getEncKey();
-    if (!encKey) { console.error('[备份] 无法获取加密密钥'); return; }
     fs.mkdirSync(bakDir, { recursive: true });
-    // 备份所有分片文件（加密存储）
+    // 备份所有分片文件（加密）
     const shardFiles = fs.readdirSync(DATA_DIR).filter(f => f.startsWith(SHARD_PREFIX) && f.endsWith('.json'));
     shardFiles.forEach(function(f) { encryptFile(path.join(DATA_DIR, f), path.join(bakDir, f + '.enc'), encKey); });
-    // 备份 SQLite 数据库
     const dbFile = path.join(DATA_DIR, 'data', 'system.db');
     if (fs.existsSync(dbFile)) encryptFile(dbFile, path.join(bakDir, 'system.db.enc'), encKey);
-    // 也备份旧 data.json（如果存在）
     if (fs.existsSync(DATA_FILE)) encryptFile(DATA_FILE, path.join(bakDir, 'data.json.enc'), encKey);
-    // 写入清单文件（不加密，仅记录文件名和大小）
+    // 清单
     var manifest = {snap:snapName, time:now.toISOString(), files:[]};
-    var files = fs.readdirSync(bakDir).filter(f => f !== 'manifest.json');
-    files.forEach(function(f) {
-      try {
-        var st = fs.statSync(path.join(bakDir, f));
-        manifest.files.push({name:f, size:st.size, date:st.mtime.toISOString()});
-      } catch(e) {}
+    fs.readdirSync(bakDir).forEach(function(f) {
+      if (f === 'manifest.json') return;
+      try { manifest.files.push({name:f, size:fs.statSync(path.join(bakDir, f)).size}); } catch(e) {}
     });
     fs.writeFileSync(path.join(bakDir, 'manifest.json'), JSON.stringify(manifest, null, 2), 'utf-8');
-    var backedCount = manifest.files.length;
-    // 同步到远程备份目录（加密文件，可推送至 Git）
-    if (!fs.existsSync(BACKUP_REMOTE_DIR)) fs.mkdirSync(BACKUP_REMOTE_DIR, { recursive: true });
+    // 同步远程
     syncRemoteBackup(snapName, encKey);
-    // 保留最近30份本地快照，删除更旧的
-    const snaps = fs.readdirSync(BACKUP_DIR).filter(f => f.startsWith('snap_')).sort();
+    // 保留30份
+    var snaps = fs.readdirSync(BACKUP_DIR).filter(f => f.startsWith('snap_')).sort();
     while (snaps.length > 30) {
-      const oldDir = path.join(BACKUP_DIR, snaps.shift());
-      fs.readdirSync(oldDir).forEach(function(f) { try { fs.unlinkSync(path.join(oldDir, f)); } catch(e) {} });
-      try { fs.rmdirSync(oldDir); } catch(e) {}
+      var old = path.join(BACKUP_DIR, snaps.shift());
+      try { fs.readdirSync(old).forEach(function(f) { fs.unlinkSync(path.join(old, f)); }); fs.rmdirSync(old); } catch(e) {}
     }
-    // 保留远程快照（不过期，由用户手动管理）
-    console.log('[备份] 已加密备份 ' + backedCount + ' 个文件 -> ' + bakDir);
+    console.log('[备份] 加密备份 ' + manifest.files.length + ' 个文件');
   } catch(e) { console.error('[备份失败]', e.message); }
 }
 
@@ -324,7 +835,7 @@ app.get('/backups', requireAdmin, (req, res) => {
     const sizeStr = totalSize > 1024*1024 ? (totalSize/1024/1024).toFixed(1)+'MB' : totalSize > 1024 ? (totalSize/1024).toFixed(0)+'KB' : totalSize+'B';
     return '<tr class="border-b hover:bg-slate-50"><td class="px-4 py-3 font-mono text-xs">'+dateStr+'</td><td class="px-4 py-3 text-xs text-slate-500">'+files.length+' 个文件</td><td class="px-4 py-3 text-xs text-slate-500">'+sizeStr+'</td><td class="px-4 py-3 flex gap-2"><button onclick="previewBackup(\''+s+'\')" class="text-xs px-2 py-1 bg-blue-100 text-blue-700 rounded hover:bg-blue-200">预览</button><button onclick="restoreBackup(\''+s+'\')" class="text-xs px-2 py-1 bg-amber-100 text-amber-700 rounded hover:bg-amber-200">恢复</button></td></tr>';
   }).join('');
-  res.send(html('备份管理', '<div class="max-w-6xl mx-auto"><div class="flex items-center justify-between mb-6"><div><h1 class="text-2xl font-bold">备份管理</h1><p class="text-sm text-slate-500 mt-1">所有备份已用 AES-256 加密，密钥仅存在本地</p></div><button onclick="doBackupNow()" class="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-sm">立即备份</button></div><div class="bg-white rounded-xl border overflow-hidden"><table class="w-full text-sm"><thead><tr class="bg-slate-50 text-xs text-slate-500"><th class="px-4 py-3 text-left">快照时间</th><th class="px-4 py-3 text-left">文件数</th><th class="px-4 py-3 text-left">大小</th><th class="px-4 py-3 text-left">操作</th></tr></thead><tbody>'+(rows||'<tr><td colspan="4" class="px-4 py-12 text-center text-slate-400">暂无备份</td></tr>')+'</tbody></table></div></div><script>function doBackupNow(){if(!confirm("确认立即备份？"))return;fetch("/api/backup/now",{method:"POST"}).then(function(r){return r.json()}).then(function(d){alert(d.message);location.reload()})}function previewBackup(s){fetch("/api/backup/preview",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({snap:s})}).then(function(r){return r.json()}).then(function(d){if(d.error){alert(d.error);return}var h="<div class=\'text-left\'><p class=\'text-sm font-medium mb-2\'>"+d.snap+"</p><table class=\'w-full text-xs\'><thead><tr class=\'text-left text-slate-500\'><th class=\'px-2 py-1\'>文件</th><th class=\'px-2 py-1 text-right\'>大小</th></tr></thead><tbody>"+d.files.map(function(f){return "<tr class=\'border-b\'><td class=\'px-2 py-1\'>"+f.name+"</td><td class=\'px-2 py-1 text-right text-slate-500\'>"+f.size+"</td></tr>"}).join("")+"</tbody></table></div>";var m=document.createElement("div");m.innerHTML="<div class=\'fixed inset-0 bg-black/30 flex items-center justify-center z-50\' onclick=\'if(event.target===this)this.parentElement.remove()\'><div class=\'bg-white rounded-xl p-6 max-w-lg w-full max-h-[80vh] overflow-auto shadow-xl\'>"+h+"<button onclick=\'this.closest(\\"div.fixed\\").remove()\' class=\'mt-3 px-4 py-2 bg-slate-100 rounded-lg text-sm hover:bg-slate-200\'>关闭</button></div></div>";document.body.appendChild(m)});}function restoreBackup(s){if(!confirm("⚠️ 确认从 "+s+" 恢复？\\n\\n当前数据将先自动备份，然后被所选快照覆盖。\\n\\n此操作不可撤销！"))return;if(!confirm("再次确认：真的要恢复这个备份吗？"))return;fetch("/api/backup/restore",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({snap:s})}).then(function(r){return r.json()}).then(function(d){alert(d.message);location.reload()})}</script>', req.session.user));
+  res.send(html('备份管理', '<div class="max-w-6xl mx-auto"><div class="flex items-center justify-between mb-6"><div><h1 class="text-2xl font-bold">备份管理</h1><p class="text-sm text-slate-500 mt-1">选择备份快照进行预览或恢复</p></div><button onclick="doBackupNow()" class="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-sm">立即备份</button></div><div class="bg-white rounded-xl border overflow-hidden"><table class="w-full text-sm"><thead><tr class="bg-slate-50 text-xs text-slate-500"><th class="px-4 py-3 text-left">快照时间</th><th class="px-4 py-3 text-left">文件数</th><th class="px-4 py-3 text-left">大小</th><th class="px-4 py-3 text-left">操作</th></tr></thead><tbody>'+(rows||'<tr><td colspan="4" class="px-4 py-12 text-center text-slate-400">暂无备份</td></tr>')+'</tbody></table></div></div><script>function doBackupNow(){if(!confirm("确认立即备份？"))return;fetch("/api/backup/now",{method:"POST"}).then(function(r){return r.json()}).then(function(d){alert(d.message);location.reload()})}function previewBackup(s){fetch("/api/backup/preview",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({snap:s})}).then(function(r){return r.json()}).then(function(d){if(d.error){alert(d.error);return}var h="<div class=\'text-left\'><p class=\'text-sm font-medium mb-2\'>"+d.snap+"</p><table class=\'w-full text-xs\'><thead><tr class=\'text-left text-slate-500\'><th class=\'px-2 py-1\'>文件</th><th class=\'px-2 py-1 text-right\'>大小</th></tr></thead><tbody>"+d.files.map(function(f){return "<tr class=\'border-b\'><td class=\'px-2 py-1\'>"+f.name+"</td><td class=\'px-2 py-1 text-right text-slate-500\'>"+f.size+"</td></tr>"}).join("")+"</tbody></table></div>";var m=document.createElement("div");m.innerHTML="<div class=\'fixed inset-0 bg-black/30 flex items-center justify-center z-50\' onclick=\'if(event.target===this)this.parentElement.remove()\'><div class=\'bg-white rounded-xl p-6 max-w-lg w-full max-h-[80vh] overflow-auto shadow-xl\'>"+h+"<button onclick=\'this.closest(\\"div.fixed\\").remove()\' class=\'mt-3 px-4 py-2 bg-slate-100 rounded-lg text-sm hover:bg-slate-200\'>关闭</button></div></div>";document.body.appendChild(m)});}function restoreBackup(s){if(!confirm("⚠️ 确认从 "+s+" 恢复？\\n\\n当前数据将先自动备份，然后被所选快照覆盖。\\n\\n此操作不可撤销！"))return;if(!confirm("再次确认：真的要恢复这个备份吗？"))return;fetch("/api/backup/restore",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({snap:s})}).then(function(r){return r.json()}).then(function(d){alert(d.message);location.reload()})}</script>', req.session.user));
 });
 
 // 立即备份
@@ -353,58 +864,36 @@ app.post('/api/backup/restore', requireAdmin, (req, res) => {
   const snap = req.body.snap;
   if (!snap) return res.json({message:'参数错误'});
   const srcDir = path.join(BACKUP_DIR, snap);
-  const encKey = getEncKey();
-  if (!encKey) return res.json({message:'无法获取加密密钥'});
-  // 支持从本地或远程恢复
-  var useDir = srcDir;
-  var isRemote = false;
-  if (!fs.existsSync(srcDir)) {
-    const remoteDir = path.join(BACKUP_REMOTE_DIR, snap);
-    if (fs.existsSync(remoteDir)) { useDir = remoteDir; isRemote = true; }
-    else return res.json({message:'快照不存在（本地和远程均未找到）'});
-  }
+  if (!fs.existsSync(srcDir)) return res.json({message:'快照不存在'});
   try {
     // 1. 先备份当前数据
     doAutoBackup();
-    // 2. 解密并恢复文件
-    const files = fs.readdirSync(useDir);
+    // 2. 复制快照文件覆盖到数据目录
+    const encKey = getEncKey();
+    const files = fs.readdirSync(srcDir);
     var count = 0;
     files.forEach(function(f) {
-      const srcFile = path.join(useDir, f);
-      if (f === 'manifest.json') return;
-      // 解密 .enc 文件
-      var rawName = f;
-      if (f.endsWith('.enc')) rawName = f.slice(0, -4); // 去掉 .enc
+      if (f === 'manifest.json' || f === '.gitkeep') return;
+      const rawName = f.endsWith('.enc') ? f.slice(0, -4) : f;
       var destPath;
-      if (rawName === 'system.db') {
-        destPath = path.join(DATA_DIR, 'data', 'system.db');
-      } else if (rawName === 'data.json') {
-        destPath = path.join(DATA_DIR, rawName);
-      } else if (rawName.startsWith(SHARD_PREFIX)) {
-        destPath = path.join(DATA_DIR, rawName);
-      } else {
-        return; // 跳过未知文件
-      }
-      if (decryptFile(srcFile, destPath, encKey)) count++;
+      if (rawName === 'system.db') destPath = path.join(DATA_DIR, 'data', 'system.db');
+      else if (rawName === 'data.json' || rawName.startsWith(SHARD_PREFIX)) destPath = path.join(DATA_DIR, rawName);
+      else return;
+      if (decryptFile(path.join(srcDir, f), destPath, encKey)) count++;
     });
-    // 3. 清除缓存
-    _dataCache = null;
-    shardCache = {};
-    logAction(req.session.user.name, '恢复备份', '快照:'+snap+' 文件:'+count+(isRemote?'(远程)':''));
-    console.log('[备份恢复] 从 '+(isRemote?'远程':'本地')+' '+snap+' 恢复了 '+count+' 个文件');
-    res.json({message:'已从'+(isRemote?'远程':'本地')+' '+snap+' 恢复 '+count+' 个文件，请重启服务'});
-  } catch(e) {
-    res.json({message:'恢复失败: '+e.message});
-  }
+    _dataCache = null; shardCache = {};
+    logAction(req.session.user.name, '恢复备份', '快照:'+snap+' 文件:'+count);
+    console.log('[备份恢复] 恢复了 '+count+' 个文件');
+    res.json({message:'已恢复 '+count+' 个文件，请重启服务使数据完全生效'});
+  } catch(e) { res.json({message:'恢复失败: '+e.message}); }
+});
 
 // ===== 备份设置 =====
 app.get('/backups/settings', requireAdmin, function(req, res) {
   const data = readData();
   const repoUrl = (data.settings && data.settings.backupRepoUrl) || '';
   var msg = req.query.msg ? '<div class="mb-4 px-4 py-3 rounded-lg text-sm bg-green-50 border border-green-200 text-green-700">设置已保存</div>' : '';
-  var savedToken = '';
-  try { savedToken = fs.readFileSync(path.join(__dirname, '.backup_repo_token'), 'utf-8').trim(); } catch(e) {}
-  res.send(html('备份设置', '<div class="max-w-4xl mx-auto">'+msg+'<div class="flex items-center gap-3 mb-6"><a href="/backups" class="text-slate-400 hover:text-slate-600">&larr;</a><div><h1 class="text-2xl font-bold">备份设置</h1><p class="text-sm text-slate-500 mt-1">配置自定义 Git 仓库后，加密备份将自动同步到该仓库</p></div></div><div class="bg-white rounded-xl border p-6 space-y-5"><form method="POST" action="/api/backup/save-settings"><div class="space-y-4"><div><label class="block text-sm font-medium mb-1">自定义 Git 仓库地址 <span class="text-slate-400 text-xs">(留空则仅使用默认仓库)</span></label><input type="text" name="backupRepoUrl" value="'+repoUrl.replace(/"/g,'&quot;')+'" class="w-full border rounded-lg px-3 py-2 text-sm" placeholder="https://github.com/yourname/backup-repo.git"></div><div><label class="block text-sm font-medium mb-1">访问 Token <span class="text-slate-400 text-xs">(有推送权限的 GitHub Token)</span></label><input type="password" name="backupRepoTok" value="'+savedToken.replace(/"/g,'&quot;')+'" class="w-full border rounded-lg px-3 py-2 text-sm" placeholder="ghp_xxxxxxxxxxxx"><p class="text-xs text-slate-400 mt-1">Token 会加密存储在本地文件，不会明文暴露</p></div></div><div class="flex gap-3 mt-6"><button type="submit" class="px-5 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-sm font-medium">保存设置</button><a href="/backups" class="px-5 py-2 border border-slate-300 text-slate-700 rounded-lg text-sm">返回备份列表</a></div></form><div class="border-t pt-4 mt-6"><h3 class="text-sm font-semibold mb-2">当前备份策略</h3><ul class="text-xs text-slate-500 space-y-1"><li>&#10003; 自动备份：每天 10:00 和 18:00</li><li>&#10003; 加密算法：AES-256-CBC</li><li>&#10003; 密钥位置：secret.key（仅本地）</li><li>&#10003; 本地保留：最近 30 份快照</li><li>'+(repoUrl?'&#10003; 自定义仓库：已配置':'✖ 自定义仓库：未配置（使用默认仓库）')+'</li></ul></div></div></div>', req.session.user));
+  res.send(html('备份设置', '<div class="max-w-4xl mx-auto">'+msg+'<div class="flex items-center gap-3 mb-6"><a href="/backups" class="text-slate-400 hover:text-slate-600">&larr;</a><div><h1 class="text-2xl font-bold">备份设置</h1><p class="text-sm text-slate-500 mt-1">配置自定义 Git 仓库后，加密备份将自动同步</p></div></div><div class="bg-white rounded-xl border p-6 space-y-5"><form method="POST" action="/api/backup/save-settings"><div class="space-y-4"><div><label class="block text-sm font-medium mb-1">自定义 Git 仓库地址 <span class="text-slate-400 text-xs">(留空则使用默认仓库)</span></label><input type="text" name="backupRepoUrl" value="'+repoUrl.replace(/\"/g,'&quot;')+'" class="w-full border rounded-lg px-3 py-2 text-sm" placeholder="https://github.com/yourname/backup-repo.git"><p class="text-xs text-slate-400 mt-1">提前创建好空仓库，需有推送权限</p></div><div><label class="block text-sm font-medium mb-1">访问 Token</label><input type="password" name="backupRepoTok" value="" class="w-full border rounded-lg px-3 py-2 text-sm" placeholder="ghp_xxxxxxxxxxxx"></div></div><div class="flex gap-3 mt-6"><button type="submit" class="px-5 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-sm font-medium">保存设置</button><a href="/backups" class="px-5 py-2 border border-slate-300 text-slate-700 rounded-lg text-sm">返回</a></div></form></div></div>', req.session.user));
 });
 
 app.post('/api/backup/save-settings', requireAdmin, function(req, res) {
@@ -417,7 +906,6 @@ app.post('/api/backup/save-settings', requireAdmin, function(req, res) {
     logAction(req.session.user.name, '更新备份设置', '仓库:'+(data.settings.backupRepoUrl||'默认'));
     res.redirect('/backups/settings?msg=saved');
   } catch(e) { res.send('保存失败: '+e.message); }
-});
 });
 
 // ===== 本地资源变量（启动时检查一次） =====

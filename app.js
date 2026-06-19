@@ -193,6 +193,136 @@ function decryptMsg(encrypted, convKey) {
 }
 
 // ===== SQLite 存储引擎（兼容旧版 JSON 分片） =====
+
+// ===== 备份加密系统 =====
+const BACKUP_REMOTE_DIR = path.join(__dirname, 'backups-remote');
+const ENC_KEY_FILE = path.join(__dirname, 'secret.key');
+const ENC_ALGO = 'aes-256-cbc';
+
+// 获取/生成加密密钥
+function getEncKey() {
+  try {
+    if (fs.existsSync(ENC_KEY_FILE)) {
+      return fs.readFileSync(ENC_KEY_FILE, 'utf-8').trim();
+    }
+    // 生成新密钥（64位十六进制 = 256位）
+    const key = crypto.randomBytes(32).toString('hex');
+    fs.writeFileSync(ENC_KEY_FILE, key, 'utf-8');
+    console.log('[加密] 已生成新密钥: ' + ENC_KEY_FILE);
+    return key;
+  } catch(e) { console.error('[加密] 密钥错误:', e.message); return ''; }
+}
+
+// 加密文件: 读取原始文件 → 加密 → 写入 .enc 文件
+function encryptFile(srcPath, destPath, key) {
+  const iv = crypto.randomBytes(16);
+  const cipher = crypto.createCipheriv(ENC_ALGO, Buffer.from(key, 'hex'), iv);
+  const input = fs.readFileSync(srcPath);
+  const encrypted = Buffer.concat([cipher.update(input), cipher.final()]);
+  // 写入格式: IV(16字节) + 密文
+  const outDir = path.dirname(destPath);
+  if (!fs.existsSync(outDir)) fs.mkdirSync(outDir, { recursive: true });
+  fs.writeFileSync(destPath, Buffer.concat([iv, encrypted]));
+}
+
+// 解密文件: 读取 .enc 文件 → 解密 → 写入原始文件
+function decryptFile(srcPath, destPath, key) {
+  try {
+    const data = fs.readFileSync(srcPath);
+    const iv = data.slice(0, 16);
+    const encrypted = data.slice(16);
+    const decipher = crypto.createDecipheriv(ENC_ALGO, Buffer.from(key, 'hex'), iv);
+    const decrypted = Buffer.concat([decipher.update(encrypted), decipher.final()]);
+    const outDir = path.dirname(destPath);
+    if (!fs.existsSync(outDir)) fs.mkdirSync(outDir, { recursive: true });
+    fs.writeFileSync(destPath, decrypted);
+    return true;
+  } catch(e) { console.error('[解密失败]', srcPath, e.message); return false; }
+}
+
+// 创建远程备份（加密后复制到 git 跟踪目录）
+function syncRemoteBackup(snapName, key) {
+  try {
+    const srcDir = path.join(BACKUP_DIR, snapName);
+    const destDir = path.join(BACKUP_REMOTE_DIR, snapName);
+    if (!fs.existsSync(srcDir)) return;
+    const files = fs.readdirSync(srcDir);
+    var count = 0;
+    files.forEach(function(f) {
+      if (f === 'manifest.json') return; // manifest 不同步到远程
+      const srcFile = path.join(srcDir, f);
+      const destFile = path.join(destDir, f + '.enc');
+      encryptFile(srcFile, destFile, key);
+      count++;
+    });
+    console.log('[远程备份] 同步 ' + count + ' 个加密文件 -> ' + destDir);
+  } catch(e) { console.error('[远程备份失败]', e.message); }
+}
+
+
+// ===== 备份加密系统 =====
+
+
+// 获取/生成加密密钥
+function getEncKey() {
+  try {
+    if (fs.existsSync(ENC_KEY_FILE)) {
+      return fs.readFileSync(ENC_KEY_FILE, 'utf-8').trim();
+    }
+    // 生成新密钥（64位十六进制 = 256位）
+    const key = crypto.randomBytes(32).toString('hex');
+    fs.writeFileSync(ENC_KEY_FILE, key, 'utf-8');
+    console.log('[加密] 已生成新密钥: ' + ENC_KEY_FILE);
+    return key;
+  } catch(e) { console.error('[加密] 密钥错误:', e.message); return ''; }
+}
+
+// 加密文件: 读取原始文件 → 加密 → 写入 .enc 文件
+function encryptFile(srcPath, destPath, key) {
+  const iv = crypto.randomBytes(16);
+  const cipher = crypto.createCipheriv(ENC_ALGO, Buffer.from(key, 'hex'), iv);
+  const input = fs.readFileSync(srcPath);
+  const encrypted = Buffer.concat([cipher.update(input), cipher.final()]);
+  // 写入格式: IV(16字节) + 密文
+  const outDir = path.dirname(destPath);
+  if (!fs.existsSync(outDir)) fs.mkdirSync(outDir, { recursive: true });
+  fs.writeFileSync(destPath, Buffer.concat([iv, encrypted]));
+}
+
+// 解密文件: 读取 .enc 文件 → 解密 → 写入原始文件
+function decryptFile(srcPath, destPath, key) {
+  try {
+    const data = fs.readFileSync(srcPath);
+    const iv = data.slice(0, 16);
+    const encrypted = data.slice(16);
+    const decipher = crypto.createDecipheriv(ENC_ALGO, Buffer.from(key, 'hex'), iv);
+    const decrypted = Buffer.concat([decipher.update(encrypted), decipher.final()]);
+    const outDir = path.dirname(destPath);
+    if (!fs.existsSync(outDir)) fs.mkdirSync(outDir, { recursive: true });
+    fs.writeFileSync(destPath, decrypted);
+    return true;
+  } catch(e) { console.error('[解密失败]', srcPath, e.message); return false; }
+}
+
+// 创建远程备份（加密后复制到 git 跟踪目录）
+function syncRemoteBackup(snapName, key) {
+  try {
+    const srcDir = path.join(BACKUP_DIR, snapName);
+    const destDir = path.join(BACKUP_REMOTE_DIR, snapName);
+    if (!fs.existsSync(srcDir)) return;
+    const files = fs.readdirSync(srcDir);
+    var count = 0;
+    files.forEach(function(f) {
+      if (f === 'manifest.json') return; // manifest 不同步到远程
+      const srcFile = path.join(srcDir, f);
+      const destFile = path.join(destDir, f + '.enc');
+      encryptFile(srcFile, destFile, key);
+      count++;
+    });
+    console.log('[远程备份] 同步 ' + count + ' 个加密文件 -> ' + destDir);
+  } catch(e) { console.error('[远程备份失败]', e.message); }
+}
+
 const DATA_DIR = __dirname;
 const shardCache = {};
 const SHARD_PREFIX = 'data.shard.';
@@ -716,26 +846,42 @@ function doAutoBackup() {
   try {
     const now = new Date();
     const ts = now.getFullYear() + '-' + String(now.getMonth()+1).padStart(2,'0') + '-' + String(now.getDate()).padStart(2,'0') + '_' + String(now.getHours()).padStart(2,'0') + '-' + String(now.getMinutes()).padStart(2,'0');
-    const bakDir = path.join(BACKUP_DIR, 'snap_' + ts);
+    const snapName = 'snap_' + ts;
+    const bakDir = path.join(BACKUP_DIR, snapName);
+    const encKey = getEncKey();
+    if (!encKey) { console.error('[备份] 无法获取加密密钥'); return; }
     fs.mkdirSync(bakDir, { recursive: true });
-    // 备份所有分片文件
+    // 备份所有分片文件（加密存储）
     const shardFiles = fs.readdirSync(DATA_DIR).filter(f => f.startsWith(SHARD_PREFIX) && f.endsWith('.json'));
-    shardFiles.forEach(f => fs.copyFileSync(path.join(DATA_DIR, f), path.join(bakDir, f)));
+    shardFiles.forEach(function(f) { encryptFile(path.join(DATA_DIR, f), path.join(bakDir, f + '.enc'), encKey); });
     // 备份 SQLite 数据库
     const dbFile = path.join(DATA_DIR, 'data', 'system.db');
-    if (fs.existsSync(dbFile)) fs.copyFileSync(dbFile, path.join(bakDir, 'system.db'));
+    if (fs.existsSync(dbFile)) encryptFile(dbFile, path.join(bakDir, 'system.db.enc'), encKey);
     // 也备份旧 data.json（如果存在）
-    if (fs.existsSync(DATA_FILE)) fs.copyFileSync(DATA_FILE, path.join(bakDir, 'data.json'));
-    var backedCount = shardFiles.length + (fs.existsSync(dbFile)?1:0) + (fs.existsSync(DATA_FILE)?1:0);
-    // 保留最近30份快照，删除更旧的
+    if (fs.existsSync(DATA_FILE)) encryptFile(DATA_FILE, path.join(bakDir, 'data.json.enc'), encKey);
+    // 写入清单文件（不加密，仅记录文件名和大小）
+    var manifest = {snap:snapName, time:now.toISOString(), files:[]};
+    var files = fs.readdirSync(bakDir).filter(f => f !== 'manifest.json');
+    files.forEach(function(f) {
+      try {
+        var st = fs.statSync(path.join(bakDir, f));
+        manifest.files.push({name:f, size:st.size, date:st.mtime.toISOString()});
+      } catch(e) {}
+    });
+    fs.writeFileSync(path.join(bakDir, 'manifest.json'), JSON.stringify(manifest, null, 2), 'utf-8');
+    var backedCount = manifest.files.length;
+    // 同步到远程备份目录（加密文件，可推送至 Git）
+    if (!fs.existsSync(BACKUP_REMOTE_DIR)) fs.mkdirSync(BACKUP_REMOTE_DIR, { recursive: true });
+    syncRemoteBackup(snapName, encKey);
+    // 保留最近30份本地快照，删除更旧的
     const snaps = fs.readdirSync(BACKUP_DIR).filter(f => f.startsWith('snap_')).sort();
     while (snaps.length > 30) {
-      const old = snaps.shift();
-      const oldDir = path.join(BACKUP_DIR, old);
-      fs.readdirSync(oldDir).forEach(f => fs.unlinkSync(path.join(oldDir, f)));
-      fs.rmdirSync(oldDir);
+      const oldDir = path.join(BACKUP_DIR, snaps.shift());
+      fs.readdirSync(oldDir).forEach(function(f) { try { fs.unlinkSync(path.join(oldDir, f)); } catch(e) {} });
+      try { fs.rmdirSync(oldDir); } catch(e) {}
     }
-    console.log('[备份] 已备份 ' + backedCount + ' 个文件 -> ' + bakDir);
+    // 保留远程快照（不过期，由用户手动管理）
+    console.log('[备份] 已加密备份 ' + backedCount + ' 个文件 -> ' + bakDir);
   } catch(e) { console.error('[备份失败]', e.message); }
 }
 
@@ -757,7 +903,7 @@ app.get('/backups', requireAdmin, (req, res) => {
     const sizeStr = totalSize > 1024*1024 ? (totalSize/1024/1024).toFixed(1)+'MB' : totalSize > 1024 ? (totalSize/1024).toFixed(0)+'KB' : totalSize+'B';
     return '<tr class="border-b hover:bg-slate-50"><td class="px-4 py-3 font-mono text-xs">'+dateStr+'</td><td class="px-4 py-3 text-xs text-slate-500">'+files.length+' 个文件</td><td class="px-4 py-3 text-xs text-slate-500">'+sizeStr+'</td><td class="px-4 py-3 flex gap-2"><button onclick="previewBackup(\''+s+'\')" class="text-xs px-2 py-1 bg-blue-100 text-blue-700 rounded hover:bg-blue-200">预览</button><button onclick="restoreBackup(\''+s+'\')" class="text-xs px-2 py-1 bg-amber-100 text-amber-700 rounded hover:bg-amber-200">恢复</button></td></tr>';
   }).join('');
-  res.send(html('备份管理', '<div class="max-w-6xl mx-auto"><div class="flex items-center justify-between mb-6"><div><h1 class="text-2xl font-bold">备份管理</h1><p class="text-sm text-slate-500 mt-1">选择备份快照进行预览或恢复</p></div><button onclick="doBackupNow()" class="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-sm">立即备份</button></div><div class="bg-white rounded-xl border overflow-hidden"><table class="w-full text-sm"><thead><tr class="bg-slate-50 text-xs text-slate-500"><th class="px-4 py-3 text-left">快照时间</th><th class="px-4 py-3 text-left">文件数</th><th class="px-4 py-3 text-left">大小</th><th class="px-4 py-3 text-left">操作</th></tr></thead><tbody>'+(rows||'<tr><td colspan="4" class="px-4 py-12 text-center text-slate-400">暂无备份</td></tr>')+'</tbody></table></div></div><script>function doBackupNow(){if(!confirm("确认立即备份？"))return;fetch("/api/backup/now",{method:"POST"}).then(function(r){return r.json()}).then(function(d){alert(d.message);location.reload()})}function previewBackup(s){fetch("/api/backup/preview",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({snap:s})}).then(function(r){return r.json()}).then(function(d){if(d.error){alert(d.error);return}var h="<div class=\'text-left\'><p class=\'text-sm font-medium mb-2\'>"+d.snap+"</p><table class=\'w-full text-xs\'><thead><tr class=\'text-left text-slate-500\'><th class=\'px-2 py-1\'>文件</th><th class=\'px-2 py-1 text-right\'>大小</th></tr></thead><tbody>"+d.files.map(function(f){return "<tr class=\'border-b\'><td class=\'px-2 py-1\'>"+f.name+"</td><td class=\'px-2 py-1 text-right text-slate-500\'>"+f.size+"</td></tr>"}).join("")+"</tbody></table></div>";var m=document.createElement("div");m.innerHTML="<div class=\'fixed inset-0 bg-black/30 flex items-center justify-center z-50\' onclick=\'if(event.target===this)this.parentElement.remove()\'><div class=\'bg-white rounded-xl p-6 max-w-lg w-full max-h-[80vh] overflow-auto shadow-xl\'>"+h+"<button onclick=\'this.closest(\\"div.fixed\\").remove()\' class=\'mt-3 px-4 py-2 bg-slate-100 rounded-lg text-sm hover:bg-slate-200\'>关闭</button></div></div>";document.body.appendChild(m)});}function restoreBackup(s){if(!confirm("⚠️ 确认从 "+s+" 恢复？\\n\\n当前数据将先自动备份，然后被所选快照覆盖。\\n\\n此操作不可撤销！"))return;if(!confirm("再次确认：真的要恢复这个备份吗？"))return;fetch("/api/backup/restore",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({snap:s})}).then(function(r){return r.json()}).then(function(d){alert(d.message);location.reload()})}</script>', req.session.user));
+  res.send(html('备份管理', '<div class="max-w-6xl mx-auto"><div class="flex items-center justify-between mb-6"><div><h1 class="text-2xl font-bold">备份管理</h1><p class="text-sm text-slate-500 mt-1">所有备份已用 AES-256 加密，密钥仅存在本地</p></div><button onclick="doBackupNow()" class="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-sm">立即备份</button></div><div class="bg-white rounded-xl border overflow-hidden"><table class="w-full text-sm"><thead><tr class="bg-slate-50 text-xs text-slate-500"><th class="px-4 py-3 text-left">快照时间</th><th class="px-4 py-3 text-left">文件数</th><th class="px-4 py-3 text-left">大小</th><th class="px-4 py-3 text-left">操作</th></tr></thead><tbody>'+(rows||'<tr><td colspan="4" class="px-4 py-12 text-center text-slate-400">暂无备份</td></tr>')+'</tbody></table></div></div><script>function doBackupNow(){if(!confirm("确认立即备份？"))return;fetch("/api/backup/now",{method:"POST"}).then(function(r){return r.json()}).then(function(d){alert(d.message);location.reload()})}function previewBackup(s){fetch("/api/backup/preview",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({snap:s})}).then(function(r){return r.json()}).then(function(d){if(d.error){alert(d.error);return}var h="<div class=\'text-left\'><p class=\'text-sm font-medium mb-2\'>"+d.snap+"</p><table class=\'w-full text-xs\'><thead><tr class=\'text-left text-slate-500\'><th class=\'px-2 py-1\'>文件</th><th class=\'px-2 py-1 text-right\'>大小</th></tr></thead><tbody>"+d.files.map(function(f){return "<tr class=\'border-b\'><td class=\'px-2 py-1\'>"+f.name+"</td><td class=\'px-2 py-1 text-right text-slate-500\'>"+f.size+"</td></tr>"}).join("")+"</tbody></table></div>";var m=document.createElement("div");m.innerHTML="<div class=\'fixed inset-0 bg-black/30 flex items-center justify-center z-50\' onclick=\'if(event.target===this)this.parentElement.remove()\'><div class=\'bg-white rounded-xl p-6 max-w-lg w-full max-h-[80vh] overflow-auto shadow-xl\'>"+h+"<button onclick=\'this.closest(\\"div.fixed\\").remove()\' class=\'mt-3 px-4 py-2 bg-slate-100 rounded-lg text-sm hover:bg-slate-200\'>关闭</button></div></div>";document.body.appendChild(m)});}function restoreBackup(s){if(!confirm("⚠️ 确认从 "+s+" 恢复？\\n\\n当前数据将先自动备份，然后被所选快照覆盖。\\n\\n此操作不可撤销！"))return;if(!confirm("再次确认：真的要恢复这个备份吗？"))return;fetch("/api/backup/restore",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({snap:s})}).then(function(r){return r.json()}).then(function(d){alert(d.message);location.reload()})}</script>', req.session.user));
 });
 
 // 立即备份
@@ -786,32 +932,46 @@ app.post('/api/backup/restore', requireAdmin, (req, res) => {
   const snap = req.body.snap;
   if (!snap) return res.json({message:'参数错误'});
   const srcDir = path.join(BACKUP_DIR, snap);
-  if (!fs.existsSync(srcDir)) return res.json({message:'快照不存在'});
+  const encKey = getEncKey();
+  if (!encKey) return res.json({message:'无法获取加密密钥'});
+  // 支持从本地或远程恢复
+  var useDir = srcDir;
+  var isRemote = false;
+  if (!fs.existsSync(srcDir)) {
+    const remoteDir = path.join(BACKUP_REMOTE_DIR, snap);
+    if (fs.existsSync(remoteDir)) { useDir = remoteDir; isRemote = true; }
+    else return res.json({message:'快照不存在（本地和远程均未找到）'});
+  }
   try {
-    // 1. 先备份当前数据（防止误操作丢失）
+    // 1. 先备份当前数据
     doAutoBackup();
-    // 2. 复制快照文件覆盖到数据目录
-    const files = fs.readdirSync(srcDir);
+    // 2. 解密并恢复文件
+    const files = fs.readdirSync(useDir);
     var count = 0;
     files.forEach(function(f) {
-      const srcFile = path.join(srcDir, f);
-      if (f === 'system.db') {
-        fs.copyFileSync(srcFile, path.join(DATA_DIR, 'data', 'system.db'));
-        count++;
-      } else if (f.startsWith(SHARD_PREFIX) && f.endsWith('.json')) {
-        fs.copyFileSync(srcFile, path.join(DATA_DIR, f));
-        count++;
-      } else if (f === 'data.json') {
-        fs.copyFileSync(srcFile, path.join(DATA_DIR, f));
-        count++;
+      const srcFile = path.join(useDir, f);
+      if (f === 'manifest.json') return;
+      // 解密 .enc 文件
+      var rawName = f;
+      if (f.endsWith('.enc')) rawName = f.slice(0, -4); // 去掉 .enc
+      var destPath;
+      if (rawName === 'system.db') {
+        destPath = path.join(DATA_DIR, 'data', 'system.db');
+      } else if (rawName === 'data.json') {
+        destPath = path.join(DATA_DIR, rawName);
+      } else if (rawName.startsWith(SHARD_PREFIX)) {
+        destPath = path.join(DATA_DIR, rawName);
+      } else {
+        return; // 跳过未知文件
       }
+      if (decryptFile(srcFile, destPath, encKey)) count++;
     });
-    // 3. 清除缓存，强制下次读取新数据
+    // 3. 清除缓存
     _dataCache = null;
     shardCache = {};
-    logAction(req.session.user.name, '恢复备份', '快照:'+snap+' 文件:'+count);
-    console.log('[备份恢复] 从 '+snap+' 恢复了 '+count+' 个文件');
-    res.json({message:'已从 '+snap+' 恢复 '+count+' 个文件，请重启服务使数据完全生效'});
+    logAction(req.session.user.name, '恢复备份', '快照:'+snap+' 文件:'+count+(isRemote?'(远程)':''));
+    console.log('[备份恢复] 从 '+(isRemote?'远程':'本地')+' '+snap+' 恢复了 '+count+' 个文件');
+    res.json({message:'已从'+(isRemote?'远程':'本地')+' '+snap+' 恢复 '+count+' 个文件，请重启服务'});
   } catch(e) {
     res.json({message:'恢复失败: '+e.message});
   }

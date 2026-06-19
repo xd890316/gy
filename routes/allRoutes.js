@@ -2328,9 +2328,35 @@ app.get('/delivery/:id/edit', requireAuth, (req, res) => {
         <a href="/delivery/${order.id}" class="px-6 py-2.5 border border-slate-300 text-slate-700 rounded-lg hover:bg-slate-50">取消</a>
       </div>
     </form>
-  </div>`, req.session.user));
+  </div>
+  <script>
+  function syncDelItemsEdit(){
+    var items=[];
+    var rows=document.querySelectorAll('#delItemListEdit > div.space-y-2 > div');
+    if(!rows.length)rows=document.querySelectorAll('#delItemListEdit > div');
+    rows.forEach(function(row){
+      if(row.tagName!=='DIV'||!row.querySelectorAll)return;
+      var inputs=row.querySelectorAll('input');
+      if(inputs.length>=3){
+        var name=inputs[0].value.trim();
+        if(name) items.push(name+'|'+(inputs[1].value||'1')+'|'+(inputs[2].value||''));
+      }
+    });
+    var inp=document.getElementById('deliveryItemsInputEdit');
+    if(inp)inp.value=items.join('\\n');
+  }
+  function addDelItemEdit(){
+    var list=document.getElementById('delItemListEdit');
+    var container=list.querySelector('.space-y-2');
+    if(!container){list.innerHTML='<div class="space-y-2"></div>';container=list.firstElementChild;}
+    var div=document.createElement('div');
+    div.className='flex gap-2 items-center';
+    div.innerHTML='<input type="text" placeholder="物品名称" class="flex-1 border rounded px-2 py-1.5 text-sm" onchange="syncDelItemsEdit()"><input type="number" value="1" min="1" placeholder="数量" class="w-16 border rounded px-2 py-1.5 text-sm text-center" onchange="syncDelItemsEdit()"><input type="number" value="" min="0" step="0.01" placeholder="价格" class="w-24 border rounded px-2 py-1.5 text-sm text-right" onchange="syncDelItemsEdit()"><button type="button" onclick="this.parentElement.remove();syncDelItemsEdit()" class="text-red-400 hover:text-red-600 text-xs px-1">x</button>';
+    container.appendChild(div);
+    syncDelItemsEdit();
+  }
+  </script>`, req.session.user));
 });
-
 
 
 // ========== 送货管理页面 ==========
@@ -4336,8 +4362,6 @@ app.get('/quotation/:id/edit', requireAuth, (req, res) => {
         <div><label class="block text-sm font-medium mb-1">制单人</label><input type="text" name="createdBy" value="${q.createdBy||''}" class="w-full border rounded-lg px-3 py-2 text-sm"></div>
         <div><label class="block text-sm font-medium mb-1">有效期(天)</label><input type="number" name="validDays" value="${q.validDays||7}" min="1" class="w-full border rounded-lg px-3 py-2 text-sm"></div>
         <div><label class="block text-sm font-medium mb-1">折扣 %</label><input type="number" name="discount" value="${q.discount?q.discount.value:0}" min="0" step="0.1" class="w-full border rounded-lg px-3 py-2 text-sm" onchange="calc()"></div>
-        <div><label class="block text-sm font-medium mb-1">税率 %</label><input type="number" name="taxRate" value="${q.taxRate||0}" min="0" step="0.1" class="w-full border rounded-lg px-3 py-2 text-sm" onchange="calc()"></div>
-      </div>
         <div><label class="block text-sm font-medium mb-1">税率 %</label><input type="number" name="taxRate" value="${q.taxRate||0}" min="0" step="0.1" class="w-full border rounded-lg px-3 py-2 text-sm" onchange="calc()"></div>
       </div>
       <div><label class="block text-sm font-medium mb-2">报价项目</label><div class="overflow-x-auto"><table class="w-full text-sm"><thead><tr class="bg-slate-50"><th class="px-3 py-2 text-left text-xs font-medium">#</th><th class="px-3 py-2 text-left text-xs font-medium">项目</th><th class="px-3 py-2 text-center text-xs font-medium w-16">单位</th><th class="px-3 py-2 text-center text-xs font-medium w-20">数量</th><th class="px-3 py-2 text-right text-xs font-medium w-28">单价</th><th class="px-3 py-2 text-right text-xs font-medium w-28">小计</th><th class="px-3 py-2 w-8"></th></tr></thead><tbody id="qie">${ih}</tbody></table></div>

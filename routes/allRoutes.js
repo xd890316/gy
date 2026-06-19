@@ -197,8 +197,6 @@ app.get('/tech/dashboard', requireTech, (req, res) => {
       <a href="/tech/dashboard" class="flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm bg-white/10">我的工单</a>
       <a href="/tech/profile" class="flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm hover:bg-white/10">我的绩效</a>
       <a href="/tech/chat" class="flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm hover:bg-white/10">💬 通讯</a>
-      <a href="/tech/chat" class="flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm hover:bg-white/10">💬 通讯</a>
-      <a href="/tech/chat" class="flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm hover:bg-white/10">💬 通讯</a>
       <a href="/tech/purchases" class="flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm hover:bg-white/10">📦 订货查询</a>
       <a href="/tech/knowledge" class="flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm hover:bg-white/10">📚 维修知识库</a>
       <a href="/tech/transfers" class="flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm hover:bg-white/10">🔄 门店调货</a>
@@ -1463,7 +1461,7 @@ app.post('/order/create', requireAuth, upload.array('faultImages', 10), (req, re
     devicePassword: devicePassword || '', repairType, urgency: urgency||'普通', faultDescription: faultDescription||'',
     faultPhotos: [
       ...(req.files||[]).map(f => '/uploads/' + f.filename),
-      ...(faultPhotos ? faultPhotos.split('\n').filter(p=>p.trim()).map(p=>p.trim()) : [])
+      ...(faultPhotos ? faultPhotos.split('\\n').filter(p=>p.trim()).map(p=>p.trim()) : [])
     ],
     technician: technician || '', partsList, partsCost, laborFee: lf, totalFee: finalFee,
     couponCode: couponCode, couponDiscount: couponDiscount,
@@ -2011,7 +2009,7 @@ app.post('/order/:id/save', requireAuth, upload.array('faultImages', 10), (req, 
   order.urgency = urgency || '\u666e\u901a';
   order.faultDescription = faultDescription || '';
   const existingPhotos = order.faultPhotos || [];
-  const urlPhotos = faultPhotos ? faultPhotos.split('\n').filter(p=>p.trim()).map(p=>p.trim()) : [];
+  const urlPhotos = faultPhotos ? faultPhotos.split('\\n').filter(p=>p.trim()).map(p=>p.trim()) : [];
   const uploadedPhotos = (req.files||[]).map(f => '/uploads/' + f.filename);
   order.faultPhotos = [...existingPhotos, ...uploadedPhotos, ...urlPhotos];
   order.technician = technician || '';
@@ -2823,7 +2821,7 @@ app.get('/order/:id/delivery-print', requireAnyUser, (req, res) => {
   // Build goods table rows from textarea items (one per line)
   var goodsHtml = '';
   if (d.items && typeof d.items === 'string') {
-    var lines = d.items.split('\n').filter(function(l){return l.trim()});
+    var lines = d.items.split('\\n').filter(function(l){return l.trim()});
     goodsHtml = lines.map(function(line, idx){
       var item = line.trim();
       var parts = item.split('|');
@@ -3313,7 +3311,7 @@ app.get('/delivery/:id', requireAnyUser, (req, res) => {
     <div class="bg-white rounded-xl border border-slate-200 p-5 mb-6">
       <div class="flex items-center gap-2 mb-4"><div class="w-7 h-7 rounded-lg bg-purple-100 flex items-center justify-center"><svg class="w-4 h-4 text-purple-600" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"/></svg></div><h2 class="font-semibold text-slate-800">货物清单</h2></div>
       ${d.items ? (function(){
-        var lines = d.items.split('\\n').filter(function(l){return l.trim()});
+        var lines = d.items.split('\\\\n').filter(function(l){return l.trim()});
         if (lines.length === 0) return '<div class="text-sm text-slate-400 text-center py-6">无货物清单</div>';
         var totalPrice = 0;
         var itemRows = lines.map(function(line, i){
@@ -5391,7 +5389,7 @@ app.get('/api/notifications', requireAuth, (req, res) => {
   // 未支付订单提醒（送货单 + 维修单）
   const unpaidDeliveries = (data.deliveries||[]).filter(o => (o.paid||'0') !== '1');
   unpaidDeliveries.forEach(o => {
-    const totalPrice = (o.delivery&&o.delivery.items)?o.delivery.items.split('\n').filter(Boolean).reduce(function(s,l){var p=l.split('|');return s+(parseFloat(p[1])||1)*(parseFloat(p[2])||0);},0):0;
+    const totalPrice = (o.delivery&&o.delivery.items)?o.delivery.items.split('\\n').filter(Boolean).reduce(function(s,l){var p=l.split('|');return s+(parseFloat(p[1])||1)*(parseFloat(p[2])||0);},0):0;
     notifications.push({ type: 'danger', title: '未付款', detail: '#'+o.orderNo+' '+o.customerName+(totalPrice>0?' · ¥'+totalPrice.toFixed(2):'')+' · '+(o.settlement||'现结'), link: '/delivery/'+o.id });
   });
   const unpaidOrders = data.orders.filter(o => o.orderType !== 'delivery' && (o.paymentStatus||'未支付') !== '已支付');
@@ -7599,171 +7597,6 @@ app.get('/api/parts/alternatives/:id', requireAuth, (req, res) => {
   });
   res.json(alternatives);
 });
-
-// ===== 3. 优惠券系统 =====
-app.get('/coupons', requirePerm('coupon:*'), (req, res) => {
-  const data = readData();
-  var coupons = data.coupons || [];
-  var rows = coupons.sort(function(a,b){return new Date(b.createdAt) - new Date(a.createdAt)}).map(function(c){
-    var nm = c.name ? '<div class="text-xs text-slate-400">'+sanitize(c.name)+'</div>' : '';
-    return '<tr class="border-b text-sm"><td class="px-3 py-2"><span class="font-mono">'+c.code+'</span>'+nm+'</td><td class="px-3 py-2">'+(c.type==='fixed'?'¥'+c.value: c.type==='count'?c.value+'次免费': c.value+'%off')+'</td><td class="px-3 py-2 text-xs text-slate-500">¥'+(c.minAmount||0).toFixed(0)+'</td><td class="px-3 py-2">'+(c.useCount||0)+'/'+(c.maxUses||'∞')+'</td><td class="px-3 py-2"><span class="text-xs '+(c.expiresAt?(new Date(c.expiresAt) > new Date()?'text-green-600 font-medium':'text-red-600'):'text-blue-600 font-medium')+'">'+(c.expiresAt?(new Date(c.expiresAt) > new Date()?'有效':'已过期'):'永久有效')+'</span></td><td class="px-3 py-2 text-xs text-slate-500">'+(c.expiresAt?safeDateShort(c.expiresAt):'无限制')+'</td><td class="px-3 py-2"><button onclick="delCoupon(\u0027'+c.id+'\u0027)" class="text-red-500 text-xs hover:underline">删除</button></td></tr>';
-  }).join('');
-  res.send(html('优惠券管理','<div class="max-w-6xl mx-auto"><div class="bg-white rounded-xl border p-4 mb-4"><form method="POST" action="/api/coupon/create" class="grid grid-cols-4 gap-3 items-end">'+
-  '<div><label class="block text-xs text-slate-500 mb-1">名称</label><input type="text" name="name" class="border rounded px-2 py-1.5 text-sm w-full" placeholder="如: 新客户优惠"></div>'+
-  '<div><label class="block text-xs text-slate-500 mb-1">优惠码 <span class="text-slate-300">(留空自动生成)</span></label><div class="flex gap-1"><input type="text" name="code" id="couponCode" class="border rounded px-2 py-1.5 text-sm w-full" placeholder="留空自动生成8位码"></div></div>'+
-  '<div><label class="block text-xs text-slate-500 mb-1">类型</label><select name="type" id="couponType" onchange="toggleCouponType()" class="border rounded px-2 py-1.5 text-sm w-full"><option value="fixed">固定金额</option><option value="percent">百分比</option><option value="count">按次免费</option></select></div>'+
-  '<div id="valueField"><label class="block text-xs text-slate-500 mb-1">面值</label><input type="number" name="value" step="0.01" class="border rounded px-2 py-1.5 text-sm w-full" placeholder="50"></div>'+
-  '<div id="countField" class="hidden"><label class="block text-xs text-slate-500 mb-1">免费次数</label><input type="number" name="value" value="1" min="1" class="border rounded px-2 py-1.5 text-sm w-full" placeholder="1"></div>'+
-  '<div><label class="block text-xs text-slate-500 mb-1">最低消费</label><input type="number" name="minAmount" step="0.01" class="border rounded px-2 py-1.5 text-sm w-full" placeholder="0"></div>'+
-  '<div><label class="block text-xs text-slate-500 mb-1">使用次数上限</label><input type="number" name="maxUses" min="1" class="border rounded px-2 py-1.5 text-sm w-full" placeholder="不限"></div>'+
-  '<div><label class="block text-xs text-slate-500 mb-1">有效期至 <span class="text-slate-300">(留空=永久)</span></label><input type="date" name="expiresAt" class="border rounded px-2 py-1.5 text-sm w-full"></div>'+
-  '<button type="submit" class="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm">创建优惠券</button></form></div>'+
-
-  '<div class="bg-white rounded-xl border p-4 mb-4"><h2 class="text-sm font-semibold mb-3">🎫 核销优惠券</h2>'+
-  '<div class="flex gap-2 items-end"><div class="flex-1"><label class="block text-xs text-slate-500 mb-1">输入客户提供的优惠码</label><input type="text" id="redeemCode" class="border rounded px-3 py-2 text-sm w-full" placeholder="输入优惠码"></div>'+
-  '<div><label class="block text-xs text-slate-500 mb-1">订单金额(¥)</label><input type="number" id="redeemAmount" step="0.01" class="border rounded px-3 py-2 text-sm w-28" placeholder="0"></div>'+
-  '<button onclick="redeemCoupon()" class="px-4 py-2 bg-green-600 hover:bg-green-500 text-white rounded-lg text-sm">核销</button></div>'+
-  '<div id="redeemResult" class="mt-3 hidden"></div>'+
-  '<div id="redeemConfirmArea" class="mt-3 hidden"><div id="redeemConfirmMsg" class="p-3 bg-green-50 border border-green-200 rounded-lg text-sm"></div><button onclick="confirmUse()" class="mt-2 px-3 py-1 bg-green-600 hover:bg-green-500 text-white rounded text-xs">确认使用</button><input type="hidden" id="redeemCodeToUse" value=""></div></div>'+
-
-  '<div class="bg-white rounded-xl border overflow-hidden"><table class="w-full"><thead><tr class="bg-slate-50 text-xs text-slate-500"><th class="px-3 py-2 text-left">优惠码</th><th class="px-3 py-2 text-left">优惠</th><th class="px-3 py-2 text-left">最低消费</th><th class="px-3 py-2 text-left">使用次数</th><th class="px-3 py-2 text-left">状态</th><th class="px-3 py-2 text-left">有效期</th><th class="px-3 py-2 text-left">操作</th></tr></thead><tbody>'+(rows||'<tr><td colspan="7" class="text-center py-8 text-slate-400">暂无优惠券</td></tr>')+'</tbody></table></div></div>'+
-  '<script>'+
-  'function toggleCouponType(){var t=document.getElementById("couponType").value;document.getElementById("valueField").className=t==="count"?"hidden":"block";document.getElementById("valueField").querySelector("input").required=t!=="count";document.getElementById("valueField").querySelector("input").disabled=t==="count";document.getElementById("countField").className=t==="count"?"block":"hidden";document.getElementById("countField").querySelector("input").required=t==="count";document.getElementById("countField").querySelector("input").disabled=t!=="count"}'+
-  'toggleCouponType();'+
-  'function delCoupon(i){if(!confirm("删除?"))return;fetch("/api/coupon/delete",{method:"POST",headers:{"Content-Type":"application/json","x-csrf-token":getCsrfToken()},body:JSON.stringify({id:i})}).then(function(r){return r.json()}).then(function(d){alert(d.message);location.reload()})}'+
-  'function redeemCoupon(){var cd=document.getElementById("redeemCode").value.trim();var amt=parseFloat(document.getElementById("redeemAmount").value)||0;if(!cd)return alert("输入优惠码");fetch("/api/coupon/validate",{method:"POST",headers:{"Content-Type":"application/json","x-csrf-token":getCsrfToken()},body:JSON.stringify({code:cd,amount:amt})}).then(function(r){return r.json()}).then(function(d){var el=document.getElementById("redeemResult");var ca=document.getElementById("redeemConfirmArea");el.classList.remove("hidden");ca.classList.add("hidden");if(d.valid){el.innerHTML="<div class=\'p-3 bg-green-50 border border-green-200 rounded-lg text-sm\'>✅ "+d.message+"</div>";document.getElementById("redeemConfirmMsg").innerHTML=d.message+"<br><span class=\'text-xs text-slate-500\'>确认后将立即使用</span>";document.getElementById("redeemCodeToUse").value=cd;ca.classList.remove("hidden")}else{el.innerHTML="<div class=\'p-3 bg-red-50 border border-red-200 rounded-lg text-sm\'>❌ "+d.message+"</div>"}})}'+
-  'function confirmUse(){var cd=document.getElementById("redeemCodeToUse").value;if(!cd)return;fetch("/api/coupon/use",{method:"POST",headers:{"Content-Type":"application/json","x-csrf-token":getCsrfToken()},body:JSON.stringify({code:cd})}).then(function(r){return r.json()}).then(function(d){alert(d.message);location.reload()})}'+
-  '</script>', req.session.user));
-});
-
-// Create coupon API (add name field)
-app.post('/api/coupon/create', requirePerm('coupon:*'), (req, res) => {
-  var data = readData();
-  if (!data.coupons) data.coupons = [];
-    // 自动生成8位优惠码
-  var code = (req.body.code||'').trim().toUpperCase();
-  if (!code) {
-    var chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-    for (var i = 0; i < 8; i++) code += chars[Math.floor(Math.random() * chars.length)];
-  }
-  var codeHash = crypto.createHash('sha256').update(code).digest('hex');
-  var exp = req.body.expiresAt || null;
-  data.coupons.push({ id: Date.now().toString(), name: req.body.name||'', code: code, codeHash: codeHash, type: req.body.type, value: parseFloat(req.body.value)||0, minAmount: parseFloat(req.body.minAmount)||0, maxUses: parseInt(req.body.maxUses)||99999, useCount: 0, expiresAt: exp, createdAt: new Date().toISOString() });
-  saveData(data);
-  res.redirect('/coupons');
-});
-
-app.post('/api/coupon/delete', requirePerm('coupon:*'), (req, res) => {
-  var data = readData();
-  data.coupons = (data.coupons||[]).filter(function(c){return c.id !== req.body.id});
-  saveData(data);
-  res.json({message:'已删除'});
-});
-
-// 校验优惠券 API（按哈希查找，防止暴力破解）
-app.post('/api/coupon/validate', requireAuth, (req, res) => {
-  const data = readData();
-    var inputCode = (req.body.code||'').toUpperCase();
-  var inputHash = crypto.createHash('sha256').update(inputCode).digest('hex');
-  var coupon = (data.coupons||[]).find(function(c){return (c.codeHash || '') === inputHash});
-  // 向后兼容：老数据没有codeHash，按code查找
-  if (!coupon) coupon = (data.coupons||[]).find(function(c){return c.code === inputCode});
-  if (!coupon) return res.json({valid:false, message:'优惠码不存在'});
-  // 自动补全老数据的codeHash
-  if (!coupon.codeHash) { coupon.codeHash = crypto.createHash('sha256').update(coupon.code).digest('hex'); saveData(data); }
-  if (coupon.expiresAt && new Date(coupon.expiresAt) < new Date()) return res.json({valid:false, message:'优惠码已过期'});
-  if ((coupon.useCount||0) >= (coupon.maxUses||99999)) return res.json({valid:false, message:'优惠码已达使用上限'});
-  if ((parseFloat(req.body.amount)||0) < (coupon.minAmount||0)) return res.json({valid:false, message:'未达到最低消费 ¥'+(coupon.minAmount||0)});
-  var discount = coupon.type === 'fixed' ? coupon.value : coupon.type === 'count' ? 0 : (parseFloat(req.body.amount)||0) * coupon.value / 100;
-  var msg = coupon.type === 'count' ? '可用 '+coupon.value+' 次免费服务' : '优惠 ¥'+discount.toFixed(2)+' 可用';
-  res.json({valid:true, discount: discount.toFixed(2), message: msg});
-});
-
-// 使用优惠券（增加使用次数，按哈希查找）
-app.post('/api/coupon/use', requireAuth, (req, res) => {
-  const data = readData();
-    var inputCode = (req.body.code||'').toUpperCase();
-  var inputHash = crypto.createHash('sha256').update(inputCode).digest('hex');
-  var coupon = (data.coupons||[]).find(function(c){return (c.codeHash || '') === inputHash});
-  // 向后兼容：老数据没有codeHash
-  if (!coupon) coupon = (data.coupons||[]).find(function(c){return c.code === inputCode});
-  if (!coupon) return res.json({message:'优惠码不存在'});
-  if (!coupon.codeHash) { coupon.codeHash = crypto.createHash('sha256').update(coupon.code).digest('hex'); saveData(data); }
-  if (coupon.expiresAt && new Date(coupon.expiresAt) < new Date()) return res.json({message:'优惠码已过期'});
-  if ((coupon.useCount||0) >= (coupon.maxUses||99999)) return res.json({message:'已达使用上限'});
-  coupon.useCount = (coupon.useCount||0) + 1;
-  // 记录使用日志
-  if (!Array.isArray(coupon.useLog)) coupon.useLog = [];
-  coupon.useLog.push({ usedBy: req.session.user.name, usedAt: new Date().toISOString() });
-  saveData(data);
-  logAction(req.session.user.name, '核销优惠券', coupon.code+' '+(coupon.name||''));
-  var typeLabel = coupon.type === 'count' ? '免费服务 '+coupon.value+' 次' : coupon.type === 'fixed' ? '¥'+coupon.value : coupon.value+'%';
-  res.json({message:'核销成功！'+typeLabel});
-});
-
-// ===== 4. 回访管理 =====
-app.get('/followups', requirePerm('followup:*'), (req, res) => {
-  const data = readData();
-  var now = new Date();
-  var sevenDaysAgo = new Date(now.getTime() - 7*86400000);
-  // 已完成工单（7天内）
-  var completed = data.orders.filter(function(o){
-    return o.status === '已完成' && o.completedAt && new Date(o.completedAt) >= sevenDaysAgo;
-  });
-  var hasFollowup = data.followups || [];
-  var rows = completed.sort(function(a,b){return new Date(b.completedAt) - new Date(a.completedAt)}).map(function(o){
-    var followed = hasFollowup.find(function(f){return f.orderId === o.id});
-    var daysPassed = Math.floor((now - new Date(o.completedAt)) / 86400000);
-    return '<tr class="border-b text-sm hover:bg-slate-50"><td class="px-3 py-2 font-mono text-xs">'+o.orderNo+'</td><td class="px-3 py-2">'+o.customerName+'<div class="text-xs text-slate-400">'+o.customerPhone+'</div></td><td class="px-3 py-2 text-xs text-slate-500">'+daysPassed+'天前</td><td class="px-3 py-2 text-xs">'+(followed?'<span class="text-green-600">已回访</span>':'<span class="text-orange-600">待回访</span>')+'</td><td class="px-3 py-2">'+(followed?'<span class="text-xs text-slate-500">'+followed.note+'</span>':'<button onclick="doFollowup(\''+o.id+'\',\''+o.customerName+'\')" class="text-blue-600 text-xs hover:underline">去回访</button>')+' <a href="/order/create?customer='+encodeURIComponent(o.customerName)+'&phone='+o.customerPhone+'" class="text-green-600 text-xs hover:underline ml-1">新工单</a></td></tr>';
-  }).join('');
-  res.send(html('回访管理','<div class="max-w-6xl mx-auto"><div class="flex items-center justify-between mb-4"><div><h1 class="text-xl font-bold">回访管理</h1><p class="text-sm text-slate-500">近7天完成工单 · 回访跟踪 · 可快速创建新工单</p></div></div><div class="bg-white rounded-xl border overflow-hidden"><table class="w-full"><thead><tr class="bg-slate-50 text-xs text-slate-500"><th class="px-3 py-2 text-left">工单</th><th class="px-3 py-2 text-left">客户</th><th class="px-3 py-2 text-left">完成</th><th class="px-3 py-2 text-left">状态</th><th class="px-3 py-2 text-left">操作</th></tr></thead><tbody>'+(rows||'<tr><td colspan="5" class="text-center py-8 text-slate-400">暂无需要回访的工单</td></tr>')+'</tbody></table></div></div><script>function doFollowup(id, name){var note=prompt("回访备注 - "+name);if(note===null)return;if(!note.trim()){alert("请输入回访备注");return}fetch("/api/followup/create",{method:"POST",headers:{"Content-Type":"application/json","x-csrf-token":getCsrfToken()},body:JSON.stringify({orderId:id,note:note})}).then(function(r){return r.json()}).then(function(d){alert(d.message);location.reload()})}</script>', req.session.user));
-});
-
-app.post('/api/followup/create', requirePerm('followup:*'), (req, res) => {
-  var data = readData();
-  if (!data.followups) data.followups = [];
-  data.followups.push({ id: Date.now().toString(), orderId: req.body.orderId, note: req.body.note, createdBy: req.session.user.name, createdAt: new Date().toISOString() });
-  saveData(data);
-  res.json({message:'回访记录已保存'});
-});
-
-// ===== 5. 数据大屏（白色底 + 排队系统） =====
-app.get('/dashboard/display', requirePerm('dashboard:*'), (req, res) => {
-  const data = readData();
-  const orders = data.orders.filter(function(o){return (o.orderType||"repair")!=="delivery"});
-  const now = new Date();
-  const todayStr = now.toDateString();
-  const todayCount = orders.filter(function(o){return safeDateShort(o.createdAt)===todayStr}).length;
-  const pending = orders.filter(function(o){return o.status==="待处理"});
-  const processing = orders.filter(function(o){return o.status==="维修中"});
-  const completed = orders.filter(function(o){return o.status==="已完成"}).length;
-  // 等待中的工单（待处理，按时间排序）
-  var waitingRows = pending.sort(function(a,b){return new Date(a.createdAt)-new Date(b.createdAt)}).slice(0,12).map(function(o,i){
-    return '<div class="queue-item waiting"><div class="qi-num">'+(i+1)+'</div><div class="qi-info"><div class="qi-name">'+o.customerName+'</div><div class="qi-device">'+(o.deviceType||'')+' '+(o.deviceModel||'')+'</div></div><div class="qi-time">'+safeDate(o.createdAt, "zh-CN", {hour:"2-digit",minute:"2-digit"})+'</div></div>';
-  }).join('');
-  // 维修中的工单
-  var workingRows = processing.sort(function(a,b){return new Date(a.updatedAt||a.createdAt)-new Date(b.updatedAt||b.createdAt)}).slice(0,12).map(function(o,i){
-    var tech = o.technician ? '<span style="font-size:11px;color:#2563eb;background:#eff6ff;padding:1px 8px;border-radius:99px">'+o.technician+'</span>' : '';
-    return '<div class="queue-item working"><div class="qi-num">'+(i+1)+'</div><div class="qi-info"><div class="qi-name">'+o.customerName+'</div><div class="qi-device">'+(o.deviceType||'')+' '+(o.deviceModel||'')+'</div></div><div class="qi-tech">'+tech+'</div><div class="qi-time">'+safeDate(o.createdAt, "zh-CN", {hour:"2-digit",minute:"2-digit"})+'</div></div>';
-  }).join('');
-  var emptyWaiting = '<div class="empty-state">暂无等待订单</div>';
-  var emptyWorking = '<div class="empty-state">暂无维修中订单</div>';
-  res.send('<!DOCTYPE html><html><head><meta charset="UTF-8"><meta http-equiv="refresh" content="30"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>维修看板 - '+sanitize(data.settings.storeName)+'</title><style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;background:#f0f2f5;color:#1e293b;padding:16px;min-height:100vh}.container{max-width:1400px;margin:0 auto}.hdr{background:#fff;border-radius:12px;padding:16px 24px;margin-bottom:16px;display:flex;justify-content:space-between;align-items:center;box-shadow:0 1px 3px rgba(0,0,0,.06)}.hdr .nm{font-size:20px;font-weight:700;color:#0f172a}.hdr .tm{font-size:13px;color:#64748b}.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}.col{background:#fff;border-radius:12px;box-shadow:0 1px 3px rgba(0,0,0,.06);overflow:hidden}.col-hdr{padding:14px 20px;font-size:14px;font-weight:600;display:flex;align-items:center;gap:8px;border-bottom:1px solid #f1f5f9}.col-hdr .count{font-size:12px;background:#f1f5f9;padding:1px 10px;border-radius:99px;color:#64748b}.col-hdr.waiting{color:#d97706;background:#fffbeb}.col-hdr.working{color:#2563eb;background:#eff6ff}.queue-item{display:flex;align-items:center;gap:10px;padding:10px 16px;border-bottom:1px solid #f8fafc;transition:background .15s}.queue-item:hover{background:#f8fafc}.qi-num{width:24px;height:24px;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;flex-shrink:0}.waiting .qi-num{background:#fef3c7;color:#d97706}.working .qi-num{background:#dbeafe;color:#2563eb}.qi-info{flex:1;min-width:0}.qi-name{font-size:14px;font-weight:500;color:#0f172a}.qi-device{font-size:11px;color:#94a3b8;margin-top:1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.qi-tech{flex-shrink:0}.qi-time{font-size:11px;color:#94a3b8;flex-shrink:0;font-family:monospace}.empty-state{text-align:center;padding:32px 16px;color:#94a3b8;font-size:13px}.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:16px}.stat-card{background:#fff;border-radius:10px;padding:12px 16px;box-shadow:0 1px 3px rgba(0,0,0,.06);display:flex;align-items:center;gap:12px}.stat-card .sc-icon{width:36px;height:36px;border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:16px}.stat-card .sc-num{font-size:22px;font-weight:700}.stat-card .sc-lbl{font-size:11px;color:#64748b}</style></head><body><div class="container"><div class="hdr"><div class="nm">'+sanitize(data.settings.storeName)+'</div><div class="tm">维修看板 · '+now.toLocaleString("zh-CN")+' · 每30秒自动刷新</div></div><div class="stats"><div class="stat-card"><div class="sc-icon" style="background:#fef3c7;color:#d97706">⏳</div><div><div class="sc-num" style="color:#d97706">'+pending.length+'</div><div class="sc-lbl">等待中</div></div></div><div class="stat-card"><div class="sc-icon" style="background:#dbeafe;color:#2563eb">🔧</div><div><div class="sc-num" style="color:#2563eb">'+processing.length+'</div><div class="sc-lbl">维修中</div></div></div><div class="stat-card"><div class="sc-icon" style="background:#dcfce7;color:#16a34a">✅</div><div><div class="sc-num" style="color:#16a34a">'+completed+'</div><div class="sc-lbl">今日已完成</div></div></div></div><div class="grid"><div class="col"><div class="col-hdr waiting">⏳ 等待维修 <span class="count">'+pending.length+'</span></div>'+(waitingRows||emptyWaiting)+'</div><div class="col"><div class="col-hdr working">🔧 正在维修 <span class="count">'+processing.length+'</span></div>'+(workingRows||emptyWorking)+'</div></div></div></body></html>');
-});
-
-
-// 删除会员
-app.post('/api/member/delete', requirePerm('member:*'), (req, res) => {
-  const data = readData();
-  data.customers = (data.customers||[]).filter(function(c) { return c.id !== req.body.id; });
-  saveData(data);
-  res.json({message:'已删除'});
-});
-
-
-
-
-
 
 // ========== 启动 ==========
 // 获取局域网IP

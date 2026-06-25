@@ -1,7 +1,7 @@
 // 远程更新模块 - 使用 GitHub API（git CLI 在沙箱中 HTTPS 被屏蔽）
 module.exports = function(app, H) {
 
-const { requireAdmin, logAction, hotReloadRoutes } = H;
+const { requireAdmin, logAction, hotReloadRoutes, log, api } = H;
 const https = require('https');
 const path = require('path');
 const fs = require('fs');
@@ -11,7 +11,7 @@ const UPD_BACKUP_DIR = path.join(APP_DIR, 'backups', 'versions');
 if (!fs.existsSync(UPD_BACKUP_DIR)) fs.mkdirSync(UPD_BACKUP_DIR, { recursive: true });
 
 const OWNER = 'xd890316';
-const REPO = 'gydnnsh';
+const REPO = 'gy';
 const GH_TOKEN = process.env.GH_TOKEN || '';
 const VERSION_FILE = path.join(APP_DIR, '.app_version');
 
@@ -188,7 +188,7 @@ app.post('/api/do-update', requireAdmin, function(req, res) {
       }
 
       // 6. 写入版本标记文件
-      try { fs.writeFileSync(VERSION_FILE, latestSha, 'utf-8'); } catch(e) { console.error('[更新] 版本文件写入失败:', e.message); }
+      try { fs.writeFileSync(VERSION_FILE, latestSha, 'utf-8'); } catch(e) { log.error('[更新] 版本文件写入失败', e.message); }
 
       logAction(req.session.user.name, '远程更新', '从 ' + behind + ' 个提交后更新');
 

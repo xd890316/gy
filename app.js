@@ -1,3 +1,16 @@
+// ===== Node.js 版本检查 =====
+// 当前 better-sqlite3 需要 NODE_MODULE_VERSION 127 (Node 22)
+// 用 Node 24+ 启动会报 DLL 加载错误
+const expectedModules = '127';
+if (String(process.versions.modules) !== expectedModules) {
+  console.error('\n\x1b[31m❌ Node.js 版本不兼容!\x1b[0m');
+  console.error('  \x1b[33m当前:\x1b[0m Node ' + process.version + ' (模块版本 ' + process.versions.modules + ')');
+  console.error('  \x1b[32m需要:\x1b[0m Node 22.x (模块版本 ' + expectedModules + ')');
+  console.error('  请使用 start.bat 启动，或指定 managed Node 22 运行');
+  console.error('  路径: C:\\Users\\Administrator\\.workbuddy\\binaries\\node\\versions\\22.22.2\\node.exe\n');
+  process.exit(1);
+}
+
 const express = require('express');
 const session = require('express-session');
 const path = require('path');
@@ -7,6 +20,8 @@ const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
 const multer = require('multer');
 const helmet = require('helmet');
+const log = require('./logger');
+const api = require('./api');
 
 const app = express();
 const rateLimit = require('express-rate-limit');
@@ -38,13 +53,102 @@ const POSITION_MAP = {}; POSITIONS.forEach(p => POSITION_MAP[p.id] = p);
 
 // 权限定义：positionId → 权限列表
 const POSITION_PERMS = {
-  shop_manager: ['order:*','part:*','customer:*','finance:view','finance:export','purchase:*','transfer:*','knowledge:*','attendance:*','message:*','report:view','settings:view','user:view','sale:*','member:*','coupon:*','followup:*','dashboard:*','import:*','barcode:*'],
-  deputy_manager: ['order:*','part:*','customer:*','finance:view','purchase:*','transfer:*','knowledge:*','attendance:*','message:*','report:view','sale:*','member:view','coupon:view','followup:*','dashboard:*','barcode:*'],
+  shop_manager: ['order:*','part:*','customer:*','finance:view','finance:export','purchase:*','transfer:*','knowledge:*','attendance:*','message:*','report:view','log:*','store:*','settings:view','user:view','sale:*','return:*','member:*','coupon:*','followup:*','dashboard:*','import:*','barcode:*'],
+  deputy_manager: ['order:*','part:*','customer:*','finance:view','purchase:*','transfer:*','knowledge:*','attendance:*','message:*','report:view','log:*','store:*','sale:*','return:*','member:view','coupon:view','followup:*','dashboard:*','barcode:*'],
   senior_tech: ['order:view','order:edit','order:create','part:view','customer:view','knowledge:*','attendance:*','message:*','member:view','barcode:*'],
   tech: ['order:view','order:edit','order:create','part:view','customer:view','knowledge:view','attendance:*','message:*','member:view'],
   staff: ['order:view','order:create','part:view','customer:view','attendance:*','message:*','member:view'],
   intern: ['order:view','part:view','customer:view','attendance:*','message:*']
 };
+
+// 所有可用的权限项目（用于权限管理页面）
+const ALL_PERM_ITEMS = [
+  { id: 'order:view', name: '查看工单', group: '工单管理' },
+  { id: 'order:create', name: '创建工单', group: '工单管理' },
+  { id: 'order:edit', name: '编辑工单', group: '工单管理' },
+  { id: 'order:*', name: '工单全部权限', group: '工单管理' },
+  { id: 'part:view', name: '查看配件', group: '配件管理' },
+  { id: 'part:*', name: '配件全部权限', group: '配件管理' },
+  { id: 'customer:view', name: '查看客户', group: '客户管理' },
+  { id: 'customer:*', name: '客户全部权限', group: '客户管理' },
+  { id: 'finance:view', name: '查看财务', group: '财务管理' },
+  { id: 'finance:export', name: '导出财务', group: '财务管理' },
+  { id: 'purchase:*', name: '采购全部权限', group: '采购管理' },
+  { id: 'transfer:*', name: '调货全部权限', group: '仓储物流' },
+  { id: 'knowledge:view', name: '查看知识库', group: '知识管理' },
+  { id: 'knowledge:*', name: '知识库全部权限', group: '知识管理' },
+  { id: 'attendance:*', name: '考勤管理', group: '人事管理' },
+  { id: 'message:*', name: '内部通讯', group: '人事管理' },
+  { id: 'report:view', name: '查看报表', group: '数据分析' },
+  { id: 'dashboard:*', name: '数据大屏', group: '数据分析' },
+  { id: 'settings:view', name: '系统设置查看', group: '系统管理' },
+  { id: 'user:view', name: '用户与师傅管理', group: '系统管理' },
+  { id: 'log:*', name: '操作日志查看', group: '系统管理' },
+  { id: 'store:*', name: '门店管理', group: '系统管理' },
+  { id: 'sale:*', name: '销售管理', group: '业务管理' },
+  { id: 'sale:view', name: '查看销售', group: '业务管理' },
+  { id: 'sale:create', name: '创建销售', group: '业务管理' },
+  { id: 'return:*', name: '退货全部权限', group: '业务管理' },
+  { id: 'return:edit', name: '编辑删除退货', group: '业务管理' },
+  { id: 'member:*', name: '会员全部权限', group: '会员管理' },
+  { id: 'member:view', name: '查看会员', group: '会员管理' },
+  { id: 'coupon:*', name: '优惠券管理', group: '营销推广' },
+  { id: 'coupon:view', name: '查看优惠券', group: '营销推广' },
+  { id: 'followup:*', name: '回访管理', group: '客户服务' },
+  { id: 'import:*', name: '批量导入', group: '系统管理' },
+  { id: 'barcode:*', name: '条码打印', group: '配件管理' }
+];
+
+// 获取合并后的职位权限（默认 + 自定义）
+function getPosPerms(data) {
+  const customPerms = (data.settings && data.settings.positionPerms) || {};
+  const merged = {};
+  for (const posId of Object.keys(POSITION_PERMS)) {
+    merged[posId] = customPerms[posId] || POSITION_PERMS[posId];
+  }
+  for (const posId of Object.keys(customPerms)) {
+    if (!merged[posId]) merged[posId] = customPerms[posId];
+  }
+  return merged;
+}
+
+// 优惠券工具函数（被 coupons.js 和 allRoutes.js 使用）
+function generateCouponCode() {
+  var chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  var code = '';
+  var bytes = crypto.randomBytes(16);
+  for (var i = 0; i < 16; i++) { code += chars[bytes[i] % chars.length]; }
+  return code.slice(0,4)+'-'+code.slice(4,8)+'-'+code.slice(8,12)+'-'+code.slice(12,16);
+}
+var COUPON_TYPES = {
+  cash:    { label: '现金券', icon: '💵', oldType: 'fixed' },
+  discount:{ label: '折扣券', icon: '🏷️', oldType: 'percent' },
+  count:   { label: '次数券', icon: '🔢', oldType: 'count' },
+  general: { label: '通用券', icon: '🎫', oldType: null }
+};
+function normalizeCouponType(t) {
+  if (COUPON_TYPES[t]) return t;
+  if (t === 'fixed') return 'cash';
+  if (t === 'percent') return 'discount';
+  if (t === 'count') return 'count';
+  return 'general';
+}
+function getCouponTypeLabel(t) {
+  var nt = normalizeCouponType(t);
+  return (COUPON_TYPES[nt]||{}).label || '通用券';
+}
+function findCoupon(data, inputCode) {
+  inputCode = (inputCode||'').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (!inputCode) return null;
+  var inputHash = crypto.createHash('sha256').update(inputCode).digest('hex');
+  var coupon = (data.coupons||[]).find(function(c){ return (c.codeHash||'') === inputHash; });
+  if (!coupon) {
+    coupon = (data.coupons||[]).find(function(c){
+      return (c.code||'').replace(/[^A-Z0-9]/g,'') === inputCode;
+    });
+  }
+  return coupon;
+}
 
 function hasPermission(user, perm) {
   if (!user) return false;
@@ -201,17 +305,17 @@ function shardPath(name) { return path.join(DATA_DIR, SHARD_PREFIX + name + '.js
 // 读缓存：2秒内重复读取命中缓存
 var _dataCache = null;
 var _dataCacheTime = 0;
-var _dataCacheTTL = 2000; // 2秒
+var _dataCacheTTL = 30000; // 30秒（SQLite查询快，减少重复加载）
 
-// SQLite 数据库连接
+// SQLite 数据库连接 —— 统一使用 db.js 模块
+const dbModule = require('./db');
+
+// SQLite 数据库连接（委托到 db.js，统一管理）
 let _db = null;
 function getDb() {
-  if (_db) return _db;
   try {
-    const Database = require('better-sqlite3');
-    _db = new Database(path.join(DATA_DIR, 'data', 'system.db'));
-    _db.pragma('journal_mode = WAL');
-    _db.pragma('busy_timeout = 5000');
+    // 优先使用 db.js 的连接实例
+    _db = dbModule.getDb();
     return _db;
   } catch(e) {
     return null;
@@ -226,6 +330,8 @@ const SHARD_TO_TABLE = {
   'transfers': 'transfers', 'knowledge': 'knowledge', 'messages': 'messages',
   'bulletins': 'bulletins', 'attendance': 'attendance',
   'activityLog': 'activity_log', 'coupons': 'coupons', 'followups': 'followups',
+  'sales': 'sales', 'returns': 'returns', 'trash': 'trash',
+  'storeParts': 'store_parts', 'wechatBindings': 'wechat_bindings',
 };
 
 // 从 SQLite 加载数据，JSON 作 fallback
@@ -250,7 +356,7 @@ function loadFromSQLite(table) {
       return obj;
     });
   } catch(e) {
-    console.error('[SQLite] 加载 ' + table + ' 失败:', e.message);
+    log.error('SQLite加载 ' + table + ' 失败', e.message);
     return null;
   }
 }
@@ -264,6 +370,10 @@ function loadSettingsFromSQLite() {
     const s = {};
     rows.forEach(r => {
       try { s[r.key] = JSON.parse(r.value); } catch(e) { s[r.key] = r.value; }
+      // 解密敏感字段
+      if ((r.key === 'aiApiKey' || r.key === 'wechatAppSecret') && typeof s[r.key] === 'string' && s[r.key].startsWith('aes-256-gcm:')) {
+        try { s[r.key] = decrypt(s[r.key].replace('aes-256-gcm:', '')); } catch(e) {}
+      }
     });
     return s;
   } catch(e) {
@@ -272,26 +382,24 @@ function loadSettingsFromSQLite() {
 }
 
 function loadShard(name) {
-  // 1. 优先从 SQLite 加载
+  // 1. 内存缓存命中直接返回
+  if (shardCache[name] !== undefined) return shardCache[name];
+
+  // 2. 从 SQLite 加载（唯一持久化存储）
   if (name === 'core') {
-    // core 特殊处理：从 SQLite 的多张表读取
     const db = getDb();
     if (db) {
       const result = { users: [], settings: {}, technicians: [], stores: [], wechatBindings: [] };
-      // 加载设置
       const sets = loadSettingsFromSQLite();
       if (sets) result.settings = sets;
-      // 加载用户、师傅、门店
       ['users', 'technicians', 'stores'].forEach(t => {
         const data = loadFromSQLite(t);
         if (data) result[t] = data;
       });
-      // 只在 SQLite 有完整数据时使用（至少有用户数据）
       if (result.users.length > 0) {
         shardCache.core = result;
         return result;
       }
-      // SQLite 数据不完整，回退 JSON
     }
   } else if (SHARD_TO_TABLE[name]) {
     const data = loadFromSQLite(SHARD_TO_TABLE[name]);
@@ -301,26 +409,12 @@ function loadShard(name) {
     }
   }
 
-  // 2. SQLite 不可用或无数据，回退 JSON 分片
-  if (shardCache[name] !== undefined) return shardCache[name];
-  const fp = shardPath(name);
-  if (!fs.existsSync(fp)) {
-    shardCache[name] = (name === 'settings' || name === 'core') ? {} : [];
-    return shardCache[name];
-  }
-  try {
-    const raw = fs.readFileSync(fp, 'utf-8');
-    const plain = decrypt(raw.slice(1));
-    shardCache[name] = JSON.parse(plain);
-    return shardCache[name];
-  } catch(e) {
-    console.error('[分片] 加载失败 ' + name, e.message);
-    shardCache[name] = (name === 'core') ? {} : [];
-    return shardCache[name];
-  }
+  // 3. 无数据则返回默认空值
+  shardCache[name] = (name === 'core') ? {} : [];
+  return shardCache[name];
 }
 
-// 保存到 SQLite + 同时保留 JSON 分片（双写安全）
+// 保存到 SQLite（唯一持久化存储）
 function saveShard(name) {
   const data = shardCache[name];
   if (data === undefined) return;
@@ -335,6 +429,10 @@ function saveShard(name) {
           const upsert = db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)');
           const tx = db.transaction(() => {
             Object.entries(data.settings).forEach(([k, v]) => {
+              // 敏感字段加密存储
+              if ((k === 'aiApiKey' || k === 'wechatAppSecret') && v && !v.startsWith('aes-256-gcm:')) {
+                try { v = 'aes-256-gcm:' + encrypt(v); } catch(e) {}
+              }
               upsert.run(k, typeof v === 'object' ? JSON.stringify(v) : String(v));
             });
           });
@@ -351,17 +449,8 @@ function saveShard(name) {
     }
   }
 
-  // 2. 同时写入 JSON 分片（安全兜底）
-  const plain = JSON.stringify(data);
-  const enc = '\uFEFF' + encrypt(plain);
-  const fp = shardPath(name);
-  const tmp = fp + '.tmp';
-  try {
-    fs.writeFileSync(tmp, enc, 'utf-8');
-    fs.renameSync(tmp, fp);
-  } catch(e) {
-    console.error('[分片] JSON写入失败 ' + name, e.message);
-  }
+  // 2. JSON 分片写入已移除 — 全面切换到 SQLite
+  // JSON 文件保留作为只读回退（loadShard 优先 SQLite）
 }
 
 // 批量写入 SQLite 表（全量替换）
@@ -431,7 +520,11 @@ const JSON_TO_SQL_FIELDS = {
 // 构建 SQL → JSON 反向映射（放在 JSON_TO_SQL_FIELDS 之后）
 const SQL_TO_JSON_FIELDS = {};
 for (var jk in JSON_TO_SQL_FIELDS) {
-  SQL_TO_JSON_FIELDS[JSON_TO_SQL_FIELDS[jk]] = jk;
+  var sqlKey = JSON_TO_SQL_FIELDS[jk];
+  // 已存在的不覆盖（优先保留第一次定义的映射，如 createdAt 优先于 time/timestamp）
+  if (SQL_TO_JSON_FIELDS[sqlKey] === undefined) {
+    SQL_TO_JSON_FIELDS[sqlKey] = jk;
+  }
 }
 
 function saveArrayToSQLite(db, table, items) {
@@ -468,6 +561,9 @@ function saveArrayToSQLite(db, table, items) {
     items.forEach(item => {
       const vals = cols.map(col => {
         const v = getJSONValue(item, col);
+        // 处理SQLite不能绑定的类型：undefined→null, boolean→0/1
+        if (v === undefined) return null;
+        if (typeof v === 'boolean') return v ? 1 : 0;
         return (Array.isArray(v) || (typeof v === 'object' && v !== null)) ? JSON.stringify(v) : v;
       });
       try { insert.run(...vals); } catch(e) {}
@@ -476,76 +572,9 @@ function saveArrayToSQLite(db, table, items) {
   tx();
 }
 
-// 启动时自动同步：JSON → SQLite（若 SQLite 数据不完整）
-function autoSyncSQLite() {
-  const db = getDb();
-  if (!db) return;
-  try {
-    // 读取 JSON 分片数据（直接从文件读取，不依赖 shardCache）
-    function loadJSONShard(name) {
-      try {
-        const fp = shardPath(name);
-        if (!fs.existsSync(fp)) return null;
-        const raw = fs.readFileSync(fp, 'utf-8');
-        const plain = decrypt(raw.slice(1));
-        return JSON.parse(plain);
-      } catch(e) { return null; }
-    }
-    // 检查 SQLite 是否有数据
-    var tables = ['users','technicians','stores','orders','customers','parts','suppliers','coupons','deliveries','quotations','purchases','transfers','knowledge','messages','activity_log','followups'];
-    var needsSync = false;
-    tables.forEach(function(t) {
-      try {
-        var c = db.prepare('SELECT COUNT(*) as c FROM '+t).get();
-        if (c.c === 0) {
-          // 检查 JSON 是否有数据（从文件直接读取）
-          var shardName = ({'activity_log':'activityLog','users':'core','technicians':'core','stores':'core'})[t] || t;
-          var data = null;
-          if (shardName === 'core') {
-            var core = loadJSONShard('core');
-            if (core && t === 'users' && core.users && core.users.length > 0) needsSync = true;
-            if (core && t === 'technicians' && core.technicians && core.technicians.length > 0) needsSync = true;
-          } else {
-            data = loadJSONShard(shardName);
-            if (data && Array.isArray(data) && data.length > 0) needsSync = true;
-          }
-        }
-      } catch(e) {}
-    });
-    if (needsSync) {
-      console.log('[数据库] 检测到 JSON 数据未同步到 SQLite，正在同步...');
-      var count = 0;
-      tables.forEach(function(t) {
-        var shardName = ({'activity_log':'activityLog','users':'core','technicians':'core','stores':'core'})[t] || t;
-        var data = null;
-        if (shardName === 'core') {
-          var core = loadJSONShard('core');
-          if (core && ['users','technicians','stores'].includes(t) && core[t]) {
-            data = core[t];
-          }
-        } else {
-          data = loadJSONShard(shardName);
-        }
-        if (data && Array.isArray(data) && data.length > 0) {
-          saveArrayToSQLite(db, t, data);
-          count += data.length;
-        }
-      });
-      console.log('[数据库] 同步完成！共 ' + count + ' 条数据');
-      // 同步后清除 shardCache，下次读取从 SQLite 加载
-      tables.forEach(function(t) {
-        var shardName = ({'activity_log':'activityLog','users':'core','technicians':'core','stores':'core'})[t] || t;
-        delete shardCache[shardName];
-      });
-      delete shardCache.core;
-    }
-  } catch(e) {
-    console.error('[数据库] 自动同步失败:', e.message);
-  }
-}
+// JSON → SQLite 自动同步（已移除：系统已全面切换为纯 SQLite）
+// 此函数曾用于从 JSON 分片恢复数据到 SQLite，JSON 文件已彻底删除
 
-// 延迟执行自动同步（等启动完成后再执行）
-setTimeout(autoSyncSQLite, 2000);
 
 function migrateToShards() {
   if (!fs.existsSync(DATA_FILE)) return;
@@ -599,10 +628,12 @@ function readData() {
     knowledge: loadShard('knowledge'),
     attendance: loadShard('attendance'),
     sales: loadShard('sales'),
+    returns: loadShard('returns'),
     wechatBindings: core.wechatBindings || [],
     coupons: loadShard('coupons'),
     followups: loadShard('followups'),
-    trash: loadShard('trash')
+    trash: loadShard('trash'),
+    storeParts: loadShard('storeParts')
   };
   // 刷新权限缓存（支持自定义职位权限配置）
   if (result.settings && result.settings.positionPerms) {
@@ -628,9 +659,24 @@ function saveData(data) {
   _dataCache = null;
   shardCache.core = { users: data.users||[], settings: data.settings||{}, technicians: data.technicians||[], stores: data.stores||[], wechatBindings: data.wechatBindings||[] };
   saveShard('core');
-  ['orders','deliveries','quotations','purchases','parts','customers','messages','bulletins','suppliers','activityLog','transfers','knowledge','attendance','sales','coupons','followups','trash'].forEach(n => {
+  ['orders','deliveries','quotations','purchases','parts','customers','messages','bulletins','suppliers','activityLog','transfers','knowledge','attendance','sales','returns','coupons','followups','trash','storeParts'].forEach(n => {
     if (data[n] !== undefined) { shardCache[n] = data[n]; saveShard(n); }
   });
+  // 写入后触发 WAL checkpoint，控制 WAL 文件大小
+  try { require('./db').checkpointWal(); } catch(e) {}
+}
+
+// 增量保存：仅写入指定分片，大幅提升高频写入性能
+function savePartial(data, shardNames) {
+  _dataCache = null;
+  shardNames.forEach(function(n) {
+    if (data[n] !== undefined) {
+      shardCache[n] = data[n];
+      saveShard(n);
+    }
+  });
+  // 写入后触发 WAL checkpoint
+  try { require('./db').checkpointWal(); } catch(e) {}
 }
 
 function autoCleanup() {
@@ -638,14 +684,16 @@ function autoCleanup() {
     const data = readData();
     const now = new Date();
     let c = 0;
+    // 安全获取日期字段（兼容 createdAt/timestamp/time 多种字段名）
+    function getDate(obj) { return obj.createdAt || obj.timestamp || obj.time; }
     const ml = (data.messages||[]).length;
-    data.messages = (data.messages||[]).filter(m => (now - new Date(m.timestamp)) < 30*86400000);
+    data.messages = (data.messages||[]).filter(m => { var d = getDate(m); return d && (now - new Date(d)) < 30*86400000; });
     c += ml - data.messages.length;
     const al = (data.activityLog||[]).length;
-    data.activityLog = (data.activityLog||[]).filter(l => (now - new Date(l.time)) < 90*86400000);
+    data.activityLog = (data.activityLog||[]).filter(l => { var d = getDate(l); return d && (now - new Date(d)) < 90*86400000; });
     c += al - data.activityLog.length;
     const ol = (data.orders||[]).length;
-    data.orders = (data.orders||[]).filter(o => o.status !== '已完成' || (now - new Date(o.createdAt)) < 365*86400000);
+    data.orders = (data.orders||[]).filter(o => { var d = getDate(o); return o.status !== '已完成' || (d && (now - new Date(d)) < 365*86400000); });
     c += ol - data.orders.length;
     if (c > 0) { saveData(data); console.log('[自动清理] 清理 ' + c + ' 条'); }
   } catch(e) {}
@@ -683,11 +731,18 @@ function migrateBulletins(data) {
 
 // 首次初始化
 function initData() {
-  // 检查是否已有分片文件或旧 data.json
-  const hasShards = fs.existsSync(shardPath('core')) || fs.existsSync(shardPath('orders'));
-  if (!fs.existsSync(DATA_FILE) && !hasShards) {
+  // 检查 SQLite 是否已有数据
+  var db = getDb();
+  var hasData = false;
+  if (db) {
+    try {
+      var c = db.prepare("SELECT COUNT(*) as c FROM users").get();
+      if (c && c.c > 0) hasData = true;
+    } catch(e) {}
+  }
+  if (!hasData) {
     const data = {
-      users: [{ id: 'admin', username: 'admin', password: bcrypt.hashSync('admin123', 12), role: 'admin', name: '管理员', position: 'shop_manager', storeId: 'default' }],
+      users: [{ id: 'admin', username: 'admin', password: bcrypt.hashSync('admin123', 12), role: 'admin', name: '管理员', position: 'shop_manager', storeId: 'default', createdAt: new Date().toISOString() }],
       orders: [], technicians: [], parts: [], customers: [],
       deliveries: [],
       purchases: [],
@@ -707,6 +762,34 @@ function initData() {
   }
 }
 initData();
+
+// ===== 启动时自动迁移 =====
+try {
+  var _migDb = getDb();
+  if (_migDb) {
+    // 所有表缺失列自动补全
+    var _allMigrations = [
+      ['users', 'phone', 'TEXT', "''"],
+      ['technicians', 'password', 'TEXT', "''"], ['technicians', 'skills', 'TEXT', "''"], ['technicians', 'join_date', 'TEXT'], ['technicians', 'type', 'TEXT', "'technician'"],
+      ['customers', 'device_type', 'TEXT', "''"], ['customers', 'device_model', 'TEXT', "''"], ['customers', 'last_visit', 'TEXT'], ['customers', 'points_history', 'TEXT', "'[]'"],
+      ['parts', 'serial_number', 'TEXT', "''"], ['parts', 'barcode', 'TEXT', "''"],
+      ['orders', 'serial_numbers', 'TEXT', "'[]'"], ['orders', 'timeline', 'TEXT', "'[]'"],
+      ['deliveries', 'serial_numbers', 'TEXT', "'[]'"], ['deliveries', 'timeline', 'TEXT', "'[]'"],
+      ['sales', 'customer_type', 'TEXT', "''"],
+    ];
+    _allMigrations.forEach(function(m) {
+      var table = m[0], col = m[1], type = m[2], dflt = m[3];
+      var existing = _migDb.pragma('table_info('+table+')').map(function(c){return c.name});
+      if (existing.indexOf(col) === -1) {
+        try {
+          var sql = 'ALTER TABLE ' + table + ' ADD COLUMN ' + col + ' ' + type + (dflt !== undefined ? ' DEFAULT ' + dflt : '');
+          _migDb.exec(sql);
+          log.info('[迁移] ' + table + '.' + col + ' 已添加');
+        } catch(e) { log.warn('[迁移] ' + table + '.' + col + ': ' + e.message.substring(0,50)); }
+      }
+    });
+  }
+} catch(e) { log.warn('[迁移] 执行失败: ' + e.message); }
 
 // ===== 自动备份 =====
 const BACKUP_DIR = path.join(__dirname, 'backups');
@@ -805,14 +888,45 @@ function doAutoBackup() {
       try { manifest.files.push({name:f, size:fs.statSync(path.join(bakDir, f)).size}); } catch(e) {}
     });
     fs.writeFileSync(path.join(bakDir, 'manifest.json'), JSON.stringify(manifest, null, 2), 'utf-8');
-    // 同步远程
-    syncRemoteBackup(snapName, encKey);
-    // 保留30份
+    // 同步远程（已禁用）
+    // syncRemoteBackup(snapName, encKey);
+    // 智能备份清理策略：
+    //   - 最近24小时：保留全部
+    //   - 最近7天：每1小时保留1份（保留最新的那一个）
+    //   - 7天前：每天保留1份
     var snaps = fs.readdirSync(BACKUP_DIR).filter(f => f.startsWith('snap_')).sort();
-    while (snaps.length > 30) {
-      var old = path.join(BACKUP_DIR, snaps.shift());
+    var now_ts = Date.now();
+    var ONE_HOUR = 3600000;
+    var ONE_DAY = 86400000;
+    var keepSet = new Set();
+    var bestForHour = {}; // hourKey -> snapName
+    var keepForDay = {};  // datePart -> true
+    snaps.forEach(function(s) {
+      var parts = s.replace('snap_', '').split('_');
+      var datePart = parts[0];
+      var timePart = parts[1] || '00-00';
+      var snapDate = new Date(datePart + 'T' + timePart.replace('-', ':'));
+      var age = now_ts - snapDate.getTime();
+      if (isNaN(snapDate.getTime())) { keepSet.add(s); return; } // 无法解析的保留
+      if (age < ONE_DAY) {
+        keepSet.add(s); // 最近24小时全部保留
+      } else if (age < 7 * ONE_DAY) {
+        // 7天内：每1小时保留最新的那份
+        var hourKey = datePart + ':' + timePart.split('-')[0];
+        if (!bestForHour[hourKey] || s > bestForHour[hourKey]) bestForHour[hourKey] = s;
+      } else {
+        // 7天前：每天保留1份
+        keepForDay[datePart] = keepForDay[datePart] || s;
+      }
+    });
+    Object.values(bestForHour).forEach(function(v) { keepSet.add(v); });
+    Object.values(keepForDay).forEach(function(v) { keepSet.add(v); });
+    // 清理未在 keepSet 中的快照
+    snaps.forEach(function(s) {
+      if (keepSet.has(s)) return;
+      var old = path.join(BACKUP_DIR, s);
       try { fs.readdirSync(old).forEach(function(f) { fs.unlinkSync(path.join(old, f)); }); fs.rmdirSync(old); } catch(e) {}
-    }
+    });
     console.log('[备份] 加密备份 ' + manifest.files.length + ' 个文件');
   } catch(e) { console.error('[备份失败]', e.message); }
 }
@@ -1042,7 +1156,7 @@ function requireCsrf(req, res, next) {
 // 所有状态变更请求(除登录外)都需要CSRF验证
 app.use((req, res, next) => {
   // 登录/登出/客户查询 不需要CSRF
-  if (req.path === '/login' || req.path === '/tech-login' || req.path === '/logout' || req.path === '/track' || req.path === '/api/customer/bind-wechat') return next();
+  if (req.path === '/login' || req.path === '/tech-login' || req.path === '/logout' || req.path === '/track' || req.path === '/api/customer/bind-wechat' || req.path === '/api/chat/send' || req.path === '/api/chat/upload' || req.path === '/dashboard/display') return next();
   // AJAX/JSON 请求需要CSRF验证；传统表单提交放行（配合 _csrf 隐藏字段使用）
   if (req.headers['content-type'] && req.headers['content-type'].includes('application/json')) {
     return requireCsrf(req, res, next);
@@ -1050,10 +1164,10 @@ app.use((req, res, next) => {
   next();
 });
 
-function requireAuth(req, res, next) { if (!req.session.user) return res.redirect('/login'); next(); }
-function requireAdmin(req, res, next) { if (!req.session.user) return res.redirect('/login'); if (req.session.user.role !== 'admin') return res.status(403).send('权限不足'); next(); }
-function requireTech(req, res, next) { if (!req.session.techUser) return res.redirect('/tech-login'); next(); }
-function requireAnyUser(req, res, next) { if (req.session.user || req.session.techUser) return next(); res.redirect('/login'); }
+function requireAuth(req, res, next) { if (!req.session || !req.session.user) return res.redirect('/login'); next(); }
+function requireAdmin(req, res, next) { if (!req.session || !req.session.user) return res.redirect('/login'); if (req.session.user.role !== 'admin') return res.status(403).send('权限不足'); next(); }
+function requireTech(req, res, next) { if (!req.session?.techUser) return res.redirect('/tech-login'); next(); }
+function requireAnyUser(req, res, next) { if ((req.session && req.session.user) || (req.session && req.session.techUser)) return next(); res.redirect('/login'); }
 
 // 获取局域网IP（用于重定向）
 (function() {
@@ -1102,6 +1216,7 @@ function html(title, content, user) {
     permCache.userView = check('user:view');
   }
   const P = permCache; // shorthand
+  const isAdmin = user && user.role === 'admin';
   const sidebar = user ? `
   <!-- 移动端菜单按钮 -->
   <button class="menu-toggle no-print" onclick="toggleSidebar()" aria-label="切换菜单" style="display:none;position:fixed;top:12px;left:12px;z-index:100;width:40px;height:40px;background:#1a1d29;border:none;border-radius:10px;color:#fff;cursor:pointer;align-items:center;justify-content:center">
@@ -1120,58 +1235,19 @@ function html(title, content, user) {
     <nav class="flex-1 overflow-y-auto px-3 py-3 space-y-0.5" style="scrollbar-width:thin">
       <a href="/" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft='3px solid #3b82f6';this.style.paddingLeft='9px'" onmouseout="this.style.borderLeft='';this.style.paddingLeft=''"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(59,130,246,.2);color:#60a5fa"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"/></svg></span><span>仪表盘</span></a>
 
-      ${user.role==='admin' || hasPermission(user,'order:*') ? `
+      ${isAdmin || hasPermission(user,'order:*') || hasPermission(user,'knowledge:view') ? `
       <div class="nav-group">
         <div onclick="toggleNavGroup(this)" class="flex items-center gap-2 px-3 pt-3 pb-1.5 cursor-pointer select-none">
-          <div class="w-1 h-3 rounded-full" style="background:linear-gradient(180deg,#f59e0b,#fbbf24)"></div>
-          <span class="text-[10px] font-semibold text-white/40 tracking-wider flex-1">工单管理</span>
+          <div class="w-1 h-3 rounded-full" style="background:linear-gradient(180deg,#3b82f6,#60a5fa)"></div>
+          <span class="text-[10px] font-semibold text-white/40 tracking-wider flex-1">维修服务</span>
           <span class="arrow open text-white/30 text-[10px]">▼</span>
         </div>
         <div class="nav-items">
-      <a href="/orders" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft='3px solid #f59e0b';this.style.paddingLeft='9px'" onmouseout="this.style.borderLeft='';this.style.paddingLeft=''"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(245,158,11,.2);color:#fbbf24"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/></svg></span><span>工单列表</span></a>
+      <a href="/orders" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft='3px solid #3b82f6';this.style.paddingLeft='9px'" onmouseout="this.style.borderLeft='';this.style.paddingLeft=''"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(59,130,246,.2);color:#60a5fa"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/></svg></span><span>工单列表</span></a>
       <a href="/order/create" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft='3px solid #22c55e';this.style.paddingLeft='9px'" onmouseout="this.style.borderLeft='';this.style.paddingLeft=''"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(34,197,94,.2);color:#4ade80"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6m0 0v6m0-6h6m-6 0H6"/></svg></span><span>创建工单</span></a>
       ${hasPermission(user,'order:*') ? '<a href="/deliveries" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #a855f7\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(168,85,247,.2);color:#c084fc"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13 16V6a1 1 0 00-1-1H4a1 1 0 00-1 1v10a1 1 0 001 1h1m8-1a1 1 0 01-1 1H9m4-1V8a1 1 0 011-1h2.586a1 1 0 01.707.293l3.414 3.414a1 1 0 01.293.707V16a1 1 0 01-1 1h-1m-6-1a1 1 0 001 1h1M5 17a2 2 0 104 0m-4 0a2 2 0 114 0m6 0a2 2 0 104 0m-4 0a2 2 0 114 0"/></svg></span><span>送货管理</span></a>' : ''}
-      ${hasPermission(user,'purchase:*') ? '<a href="/purchases" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #f97316\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(249,115,22,.2);color:#fb923c"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 100 4 2 2 0 000-4z"/></svg></span><span>订货管理</span></a>' : ''}
       ${hasPermission(user,'order:*') ? '<a href="/quotations" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #06b6d4\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(6,182,212,.2);color:#22d3ee"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg></span><span>报价单</span></a>' : ''}
-      </div>
-      </div>
-      ` : ''}
-
-      ${user.role==='admin' || hasPermission(user,'part:*') || hasPermission(user,'customer:*') || hasPermission(user,'transfer:*') || hasPermission(user,'knowledge:view') ? `
-      <div class="nav-group">
-        <div onclick="toggleNavGroup(this)" class="flex items-center gap-2 px-3 pt-3 pb-1.5 cursor-pointer select-none">
-          <div class="w-1 h-3 rounded-full" style="background:linear-gradient(180deg,#06b6d4,#22d3ee)"></div>
-          <span class="text-[10px] font-semibold text-white/40 tracking-wider flex-1">资源管理</span>
-          <span class="arrow open text-white/30 text-[10px]">▼</span>
-        </div>
-        <div class="nav-items">
-      ${hasPermission(user,'user:view') ? '<a href="/technicians" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #8b5cf6\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(139,92,246,.2);color:#a78bfa"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.066 2.573c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.573 1.066c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.066-2.573c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg></span><span>师傅管理</span></a>' : ''}
-      ${hasPermission(user,'part:*') ? '<a href="/parts" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #ec4899\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(236,72,153,.2);color:#f472b6"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"/></svg></span><span>配件管理</span></a>' : ''}
-      ${hasPermission(user,'part:*') ? '<a href="/parts/scan" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #14b8a6\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(20,184,166,.2);color:#2dd4bf"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm12 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z"/></svg></span><span>扫码管理</span></a>' : ''}
-      ${hasPermission(user,'customer:*') ? '<a href="/customers" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #f97316\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(249,115,22,.2);color:#fb923c"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z"/></svg></span><span>客户管理</span></a>' : ''}
-      ${hasPermission(user,'knowledge:view') ? '<a href="/knowledge" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #06b6d4\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(6,182,212,.2);color:#22d3ee"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"/></svg></span><span>维修知识库</span></a>' : ''}
-      ${hasPermission(user,'purchase:*') ? '<a href="/suppliers" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #14b8a6\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(20,184,166,.2);color:#2dd4bf"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"/></svg></span><span>供应商</span></a>' : ''}
-      ${hasPermission(user,'transfer:*') ? '<a href="/stores" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #8b5cf6\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(139,92,246,.2);color:#a78bfa"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"/></svg></span><span>门店管理</span></a>' : ''}
-      ${user.role==='admin' || hasPermission(user,'transfer:*') ? '<a href="/transfers" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #f97316\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(249,115,22,.2);color:#fb923c"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/></svg></span><span>门店调货</span></a>' : ''}
-      </div>
-      </div>
-      ` : ''}
-
-      ${user.role==='admin' || hasPermission(user,'settings:view') || hasPermission(user,'user:view') ? `
-      <div class="nav-group">
-        <div onclick="toggleNavGroup(this)" class="flex items-center gap-2 px-3 pt-3 pb-1.5 cursor-pointer select-none">
-          <div class="w-1 h-3 rounded-full" style="background:linear-gradient(180deg,#8b5cf6,#a78bfa)"></div>
-          <span class="text-[10px] font-semibold text-white/40 tracking-wider flex-1">系统管理</span>
-          <span class="arrow open text-white/30 text-[10px]">▼</span>
-        </div>
-        <div class="nav-items">
-      ${user.role==='admin' ? '<a href="/bulletins" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #3b82f6\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(59,130,246,.2);color:#60a5fa"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"/></svg></span><span>公告管理</span></a>' : ''}
-      ${hasPermission(user,'attendance:*') ? '<a href="/attendance" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #22c55e\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(34,197,94,.2);color:#4ade80"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg></span><span>员工考勤</span></a>' : ''}
-      ${hasPermission(user,'message:*') ? '<a href="/chat" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #14b8a6\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(20,184,166,.2);color:#2dd4bf"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"/></svg></span><span>内部通讯</span></a>' : ''}
-      ${hasPermission(user,'settings:view') ? '<a href="/settings" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #8b5cf6\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(139,92,246,.2);color:#a78bfa"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.066 2.573c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.573 1.066c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.066-2.573c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg></span><span>系统设置</span></a>' : ''}
-      ${hasPermission(user,'user:view') ? '<a href="/users" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #f59e0b\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(245,158,11,.2);color:#fbbf24"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197m13.5-9a2.5 2.5 0 11-5 0 2.5 2.5 0 015 0z"/></svg></span><span>用户管理</span></a>' : ''}
-      ${user.role==='admin' ? '<a href="/positions" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #a855f7\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(168,85,247,.2);color:#c084fc"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg></span><span>职位与权限</span></a>' : ''}
-      ${user.role==='admin' ? '<a href="/logs" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #ec4899\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(236,72,153,.2);color:#f472b6"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg></span><span>操作日志</span></a>' : ''}
+      ${hasPermission(user,'knowledge:view') ? '<a href="/knowledge" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #eab308\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(234,179,8,.2);color:#eab308"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"/></svg></span><span>维修知识库</span></a>' : ''}
       </div>
       </div>
       ` : ''}
@@ -1180,12 +1256,48 @@ function html(title, content, user) {
       <div class="nav-group">
         <div onclick="toggleNavGroup(this)" class="flex items-center gap-2 px-3 pt-3 pb-1.5 cursor-pointer select-none">
           <div class="w-1 h-3 rounded-full" style="background:linear-gradient(180deg,#f97316,#fb923c)"></div>
-          <span class="text-[10px] font-semibold text-white/40 tracking-wider flex-1">销售管理</span>
+          <span class="text-[10px] font-semibold text-white/40 tracking-wider flex-1">销售收银</span>
           <span class="arrow open text-white/30 text-[10px]">▼</span>
         </div>
         <div class="nav-items">
-      <a href="/sales" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #f97316\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(249,115,22,.2);color:#fb923c"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg></span><span>销售列表</span></a>
-      <a href="/sale/create" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #22c55e\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(34,197,94,.2);color:#4ade80"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6m0 0v6m0-6h6m-6 0H6"/></svg></span><span>新建销售</span></a>
+      <a href="/sales" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft='3px solid #f97316';this.style.paddingLeft='9px'" onmouseout="this.style.borderLeft='';this.style.paddingLeft=''"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(249,115,22,.2);color:#fb923c"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg></span><span>销售列表</span></a>
+      <a href="/sale/create" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft='3px solid #22c55e';this.style.paddingLeft='9px'" onmouseout="this.style.borderLeft='';this.style.paddingLeft=''"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(34,197,94,.2);color:#4ade80"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6m0 0v6m0-6h6m-6 0H6"/></svg></span><span>新建销售</span></a>
+      <a href="/returns" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft='3px solid #ef4444';this.style.paddingLeft='9px'" onmouseout="this.style.borderLeft='';this.style.paddingLeft=''"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(239,68,68,.2);color:#f87171"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6"/></svg></span><span>销售退货</span></a>
+      </div>
+      </div>
+      ` : ''}
+
+      ${hasPermission(user,'purchase:*') || hasPermission(user,'part:*') || hasPermission(user,'transfer:*') || hasPermission(user,'barcode:*') ? `
+      <div class="nav-group">
+        <div onclick="toggleNavGroup(this)" class="flex items-center gap-2 px-3 pt-3 pb-1.5 cursor-pointer select-none">
+          <div class="w-1 h-3 rounded-full" style="background:linear-gradient(180deg,#14b8a6,#2dd4bf)"></div>
+          <span class="text-[10px] font-semibold text-white/40 tracking-wider flex-1">进销存</span>
+          <span class="arrow open text-white/30 text-[10px]">▼</span>
+        </div>
+        <div class="nav-items">
+      ${hasPermission(user,'purchase:*') ? '<a href="/purchases" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #f97316\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(249,115,22,.2);color:#fb923c"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 100 4 2 2 0 000-4z"/></svg></span><span>订货管理</span></a>' : ''}
+      ${hasPermission(user,'part:*') ? '<a href="/parts" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #ec4899\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(236,72,153,.2);color:#f472b6"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"/></svg></span><span>配件管理</span></a>' : ''}
+      ${hasPermission(user,'part:*') ? '<a href="/parts/scan" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #06b6d4\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(6,182,212,.2);color:#22d3ee"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm12 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z"/></svg></span><span>扫码管理</span></a>' : ''}
+      ${hasPermission(user,'barcode:*') ? '<a href="/parts/barcode" target="_blank" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #8b5cf6\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(139,92,246,.2);color:#a78bfa"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 7v10c0 2 1 3 3 3h10c2 0 3-1 3-3V7M4 7c0-2 1-3 3-3h10c2 0 3 1 3 3M4 7h16M9 11h1m4 0h1m-3 3h1m-7 3h12"/></svg></span><span>条码打印</span></a>' : ''}
+      ${hasPermission(user,'purchase:*') ? '<a href="/suppliers" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #059669\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(5,150,105,.2);color:#34d399"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"/></svg></span><span>供应商</span></a>' : ''}
+      ${hasPermission(user,'transfer:*') ? '<a href="/stores" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #8b5cf6\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(139,92,246,.2);color:#a78bfa"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"/></svg></span><span>门店管理</span></a>' : ''}
+      ${isAdmin || hasPermission(user,'transfer:*') ? '<a href="/transfers" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #f59e0b\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(245,158,11,.2);color:#fbbf24"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/></svg></span><span>门店调货</span></a>' : ''}
+      </div>
+      </div>
+      ` : ''}
+
+      ${hasPermission(user,'customer:*') || hasPermission(user,'member:*') || isAdmin || hasPermission(user,'followup:*') ? `
+      <div class="nav-group">
+        <div onclick="toggleNavGroup(this)" class="flex items-center gap-2 px-3 pt-3 pb-1.5 cursor-pointer select-none">
+          <div class="w-1 h-3 rounded-full" style="background:linear-gradient(180deg,#ec4899,#f472b6)"></div>
+          <span class="text-[10px] font-semibold text-white/40 tracking-wider flex-1">客户营销</span>
+          <span class="arrow open text-white/30 text-[10px]">▼</span>
+        </div>
+        <div class="nav-items">
+      ${hasPermission(user,'customer:*') ? '<a href="/customers" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #ec4899\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(236,72,153,.2);color:#f472b6"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z"/></svg></span><span>客户管理</span></a>' : ''}
+      ${hasPermission(user,'member:*') ? '<a href="/members" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #eab308\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(234,179,8,.2);color:#eab308"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197m13.5-9a2.5 2.5 0 11-5 0 2.5 2.5 0 015 0z"/></svg></span><span>会员中心</span></a>' : ''}
+      ${isAdmin ? '<a href="/coupons" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #f59e0b\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(245,158,11,.2);color:#fbbf24"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v13m0-13V6a2 2 0 112-2h0a2 2 0 012 2v11a2 2 0 01-2 2h-2m-4-2H5a2 2 0 01-2-2V7a2 2 0 012-2h3m0 0V5a2 2 0 012-2h3a2 2 0 012 2v1m-9 6h4"/></svg></span><span>优惠券</span></a>' : ''}
+      ${hasPermission(user,'followup:*') ? '<a href="/followups" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #06b6d4\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(6,182,212,.2);color:#22d3ee"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z"/></svg></span><span>回访管理</span></a>' : ''}
       </div>
       </div>
       ` : ''}
@@ -1198,16 +1310,44 @@ function html(title, content, user) {
           <span class="arrow open text-white/30 text-[10px]">▼</span>
         </div>
         <div class="nav-items">
-      ${hasPermission(user,'report:view') ? '<a href="/reports" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #22c55e\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(34,197,94,.2);color:#4ade80"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg></span><span>数据报表</span></a>' : ''}
+      ${hasPermission(user,'report:view') ? '<a href="/reports" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #22c55e\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(34,197,94,.2);color:#4ade80"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg></span><span>经营报表</span></a>' : ''}
       ${hasPermission(user,'finance:view') ? '<a href="/finance" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #059669\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(5,150,105,.2);color:#34d399"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg></span><span>财务对账</span></a>' : ''}
-      ${hasPermission(user,'report:view') ? '<a href="/reports/analysis" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #22c55e\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(34,197,94,.2);color:#4ade80"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg></span><span>经营分析</span></a>' : ''}
-      ${user && user.role === 'admin' ? '<a href="/coupons" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #f59e0b\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(245,158,11,.2);color:#fbbf24"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v13m0-13V6a2 2 0 112-2h0a2 2 0 012 2v11a2 2 0 01-2 2h-2m-4-2H5a2 2 0 01-2-2V7a2 2 0 012-2h3m0 0V5a2 2 0 012-2h3a2 2 0 012 2v1m-9 6h4"/></svg></span><span>优惠券</span></a>' : ''}
-      ${hasPermission(user,'followup:*') ? '<a href="/followups" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #06b6d4\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(6,182,212,.2);color:#22d3ee"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z"/></svg></span><span>回访管理</span></a>' : ''}
-      ${user && user.role === 'admin' ? '<a href="/dashboard/display" target="_blank" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #8b5cf6\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(139,92,246,.2);color:#a78bfa"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 17V7m0 10a2 2 0 01-2 2H5a2 2 0 01-2-2V7a2 2 0 012-2h2a2 2 0 012 2m0 10a2 2 0 002 2h2a2 2 0 002-2M9 7a2 2 0 012-2h2a2 2 0 012 2m0 10V7"/></svg></span><span>数据大屏</span></a>' : ''}
-      ${user && user.role === 'admin' ? '<a href="/trash" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #ef4444\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(239,68,68,.2);color:#f87171"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg></span><span>回收站</span></a>' : ''}
-      ${hasPermission(user,'member:*') ? '<a href="/members" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #eab308\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(234,179,8,.2);color:#eab308"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197m13.5-9a2.5 2.5 0 11-5 0 2.5 2.5 0 015 0z"/></svg></span><span>会员中心</span></a>' : ''}
+      ${hasPermission(user,'report:view') ? '<a href="/reports/analysis" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #14b8a6\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(20,184,166,.2);color:#2dd4bf"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg></span><span>经营分析</span></a>' : ''}
+      ${isAdmin ? '<a href="/dashboard/display" target="_blank" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #8b5cf6\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(139,92,246,.2);color:#a78bfa"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 17V7m0 10a2 2 0 01-2 2H5a2 2 0 01-2-2V7a2 2 0 012-2h2a2 2 0 012 2m0 10a2 2 0 002 2h2a2 2 0 002-2M9 7a2 2 0 012-2h2a2 2 0 012 2m0 10V7"/></svg></span><span>数据大屏</span></a>' : ''}
+      </div>
+      </div>
+      ` : ''}
+
+      ${isAdmin || hasPermission(user,'user:view') || hasPermission(user,'attendance:*') || hasPermission(user,'message:*') ? `
+      <div class="nav-group">
+        <div onclick="toggleNavGroup(this)" class="flex items-center gap-2 px-3 pt-3 pb-1.5 cursor-pointer select-none">
+          <div class="w-1 h-3 rounded-full" style="background:linear-gradient(180deg,#8b5cf6,#a78bfa)"></div>
+          <span class="text-[10px] font-semibold text-white/40 tracking-wider flex-1">人力行政</span>
+          <span class="arrow open text-white/30 text-[10px]">▼</span>
+        </div>
+        <div class="nav-items">
+      ${hasPermission(user,'user:view') ? '<a href="/technicians" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #8b5cf6\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(139,92,246,.2);color:#a78bfa"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.066 2.573c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.573 1.066c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.066-2.573c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg></span><span>师傅管理</span></a>' : ''}
+      ${hasPermission(user,'attendance:*') ? '<a href="/attendance" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #22c55e\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(34,197,94,.2);color:#4ade80"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg></span><span>员工考勤</span></a>' : ''}
+      ${hasPermission(user,'message:*') ? '<a href="/chat" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #06b6d4\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(6,182,212,.2);color:#22d3ee"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"/></svg></span><span>内部通讯</span></a>' : ''}
+      ${isAdmin ? '<a href="/bulletins" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #f59e0b\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(245,158,11,.2);color:#fbbf24"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"/></svg></span><span>公告管理</span></a>' : ''}
+      </div>
+      </div>
+      ` : ''}
+
+      ${isAdmin || hasPermission(user,'settings:view') || hasPermission(user,'import:*') ? `
+      <div class="nav-group">
+        <div onclick="toggleNavGroup(this)" class="flex items-center gap-2 px-3 pt-3 pb-1.5 cursor-pointer select-none">
+          <div class="w-1 h-3 rounded-full" style="background:linear-gradient(180deg,#64748b,#94a3b8)"></div>
+          <span class="text-[10px] font-semibold text-white/40 tracking-wider flex-1">系统设置</span>
+          <span class="arrow open text-white/30 text-[10px]">▼</span>
+        </div>
+        <div class="nav-items">
+      ${hasPermission(user,'user:view') ? '<a href="/users" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #3b82f6\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(59,130,246,.2);color:#60a5fa"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197m13.5-9a2.5 2.5 0 11-5 0 2.5 2.5 0 015 0z"/></svg></span><span>用户管理</span></a>' : ''}
+      ${isAdmin ? '<a href="/positions" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #a855f7\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(168,85,247,.2);color:#c084fc"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg></span><span>职位与权限</span></a>' : ''}
+      ${hasPermission(user,'settings:view') ? '<a href="/settings" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #64748b\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(100,116,139,.2);color:#94a3b8"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.066 2.573c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.573 1.066c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.066-2.573c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg></span><span>系统设置</span></a>' : ''}
+      ${isAdmin ? '<a href="/logs" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #f59e0b\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(245,158,11,.2);color:#fbbf24"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg></span><span>操作日志</span></a>' : ''}
       ${hasPermission(user,'import:*') ? '<a href="/import" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #22c55e\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(34,197,94,.2);color:#4ade80"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/></svg></span><span>批量导入</span></a>' : ''}
-      ${hasPermission(user,'barcode:*') ? '<a href="/parts/barcode" target="_blank" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #14b8a6\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(20,184,166,.2);color:#2dd4bf"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm12 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z"/></svg></span><span>条码打印</span></a>' : ''}
+      ${isAdmin ? '<a href="/trash" class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-white/60 hover:text-white transition-all duration-200 hover:bg-white/[0.08]" onmouseover="this.style.borderLeft=\'3px solid #ef4444\';this.style.paddingLeft=\'9px\'" onmouseout="this.style.borderLeft=\'\';this.style.paddingLeft=\'\'"><span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs" style="background:rgba(239,68,68,.2);color:#f87171"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg></span><span>回收站</span></a>' : ''}
       </div>
       </div>
       ` : ''}
@@ -1376,7 +1516,7 @@ function moveToTrash(type, item, user, extra) {
 const allRoutesH = {
   requireAuth: requireAuth, requirePerm: requirePerm, requireAdmin: requireAdmin,
   requireAnyUser: requireAnyUser, requireTech: requireTech,
-  readData: readData, saveData: saveData, logAction: logAction, hasPermission: hasPermission, sanitize: sanitize,
+  readData: readData, saveData: saveData, savePartial: savePartial, logAction: logAction, hasPermission: hasPermission, sanitize: sanitize,
   renderTimeline: renderTimeline, renderItems: renderItems, deriveConvKey: deriveConvKey, encryptMsg: encryptMsg, decryptMsg: decryptMsg,
   html: html,
   APP_VERSION: APP_VERSION, PORT: PORT, HTTPS_PORT: HTTPS_PORT,
@@ -1384,10 +1524,20 @@ const allRoutesH = {
   tailwindSrc: tailwindSrc,
   DATA_FILE: DATA_FILE, POSITIONS: POSITIONS, POSITION_MAP: POSITION_MAP,
   POSITION_PERMS: POSITION_PERMS, PUBLIC_DIR: PUBLIC_DIR,
-  moveToTrash: moveToTrash
+  moveToTrash: moveToTrash,
+  log: log,
+  api: api,
+  ALL_PERM_ITEMS: ALL_PERM_ITEMS,
+  getPosPerms: getPosPerms,
+  audit: require('./audit'),
+  generateCouponCode: generateCouponCode,
+  COUPON_TYPES: COUPON_TYPES,
+  normalizeCouponType: normalizeCouponType,
+  getCouponTypeLabel: getCouponTypeLabel,
+  findCoupon: findCoupon
 };
 try { require('./routes/allRoutes')(app, allRoutesH); }
-catch(e) { console.error('[路由模块] 加载失败:', e.message, e.stack); }
+catch(e) { log.error('路由模块加载失败', e.stack); }
 
 // ========== 热更新支持 ==========
 // 重载路由模块（支持 routes/*.js 热更新，app.js 变更时自动降级重启）
@@ -1441,22 +1591,26 @@ function hotReloadRoutes() {
     try { delete require.cache[require.resolve(m)]; } catch(e) {}
   });
   // 重新加载 allRoutes
-  try { require('./routes/allRoutes')(app, allRoutesH); } catch(e) { console.error('[热更新] 全路由模块:', e.message); }
+  try { require('./routes/allRoutes')(app, allRoutesH); } catch(e) { log.error('热更新全路由模块', e.message); }
   // 重新加载其他模块
-  try { require('./routes/sales')(app, { requirePerm:requirePerm, readData:readData, saveData:saveData, logAction:logAction, html:html }); } catch(e) { console.error('[热更新] 销售:', e.message); }
-  try { require('./routes/chat')(app, { requirePerm:requirePerm, requireTech:requireTech, readData:readData, saveData:saveData, logAction:logAction, html:html }); } catch(e) { console.error('[热更新] 通讯:', e.message); }
-  try { require('./routes/update')(app, { requireAdmin:requireAdmin, logAction:logAction, hotReloadRoutes:hotReloadRoutes }); } catch(e) { console.error('[热更新] 更新:', e.message); }
-  console.log('[热更新] 完成');
+  try { require('./routes/sales')(app, allRoutesH); } catch(e) { log.error('热更新销售', e.message); }
+  try { require('./routes/returns')(app, allRoutesH); } catch(e) { log.error('热更新退货', e.message); }
+  try { require('./routes/chat')(app, allRoutesH); } catch(e) { log.error('热更新通讯', e.message); }
+  try { require('./routes/update')(app, { requireAdmin, logAction, hotReloadRoutes, log, api }); } catch(e) { log.error('热更新更新', e.message); }
+  log.info('热更新完成');
 }
 
 // ========== 销售模块 ==========
-try { require('./routes/sales')(app, { requirePerm, readData, saveData, logAction, html }); } catch(e) { console.error('[销售模块] 加载失败:', e.message); }
+try { require('./routes/sales')(app, allRoutesH); } catch(e) { log.error('销售模块加载失败', e.message); }
+
+// ========== 退货模块 ==========
+try { require('./routes/returns')(app, allRoutesH); } catch(e) { log.error('退货模块加载失败', e.message); }
 
 // ========== 内部通讯模块 ==========
-try { require('./routes/chat')(app, { requirePerm, requireTech, readData, saveData, logAction, html }); } catch(e) { console.error('[通讯模块] 加载失败:', e.message); }
+try { require('./routes/chat')(app, allRoutesH); } catch(e) { log.error('通讯模块加载失败', e.message); }
 
 // ========== 远程更新模块 ==========
-try { require('./routes/update')(app, { requireAdmin, logAction, hotReloadRoutes }); } catch(e) { console.error('[更新模块] 加载失败:', e.message); }
+try { require('./routes/update')(app, { requireAdmin, logAction, hotReloadRoutes, log, api }); } catch(e) { log.error('更新模块加载失败', e.message); }
 
 // ===== 404 处理 =====
 app.use((req, res) => {
@@ -1472,9 +1626,13 @@ app.use((req, res) => {
 
 // ===== 全局错误处理 =====
 app.use((err, req, res, next) => {
-  console.error('[错误]', err.stack || err.message || err);
+  log.error('未捕获错误', err.stack || err.message || err);
   if (err.code === 'LIMIT_FILE_SIZE') return res.status(400).send('文件大小不能超过10MB');
   if (err.message && err.message.includes('仅支持图片')) return res.status(400).send(err.message);
+  // JSON 请求返回 JSON 错误，页面请求返回 HTML
+  if (req.path.startsWith('/api/')) {
+    return api.error(res, '服务器内部错误');
+  }
   res.status(500).send('系统内部错误，请刷新页面重试');
 });
 
@@ -1483,24 +1641,24 @@ ensureAssets().then(() => {
   function startOn80() {
     app.listen(80, '0.0.0.0').on('error', function(err) {
       if (err.code === 'EADDRINUSE') {
-        console.log('[端口] 80 端口被占用，尝试释放...');
+        log.info('80端口被占用，尝试释放');
         try { require('child_process').execSync('netstat -ano | findstr ":80 " | findstr "LISTENING"', {timeout:3000,shell:'powershell'}).toString().trim().split('\n').forEach(function(l){var p=l.trim().split(/\s+/).pop();if(p&&p!=='0'){try{require('child_process').execSync('taskkill /F /PID '+p,{timeout:2000})}catch(e){}}}); } catch(e) {}
-        console.log('[端口] 释放完成，1秒后重试...');
+        log.info('端口释放完成，1秒后重试');
         app.removeAllListeners('error');
         setTimeout(startOn80, 1000);
-      } else { console.log('[致命错误] 未捕获异常:', err); process.exit(1); }
+      } else { log.error('启动失败', err); process.exit(1); }
     }).on('listening', function() {
-      console.log('维修管理系统已启动');
-      console.log('本地访问: http://localhost');
-      console.log('自动重启: 使用 start.bat 启动可获得自动重启能力');
-      console.log('局域网访问: http://' + localIP);
-      console.log('默认账号: admin（密码见配置文件）');
-      console.log('⚠️ 请立即修改默认密码！');
+      log.print('维修管理系统已启动');
+      log.print('本地访问: http://localhost');
+      log.print('自动重启: 使用 start.bat 启动可获得自动重启能力');
+      log.print('局域网访问: http://' + localIP);
+      log.print('默认账号: admin（密码见配置文件）');
+      log.print('⚠️ 请立即修改默认密码！');
       // HTTPS
       try {
         var sslOpts = { key: fs.readFileSync(path.join(__dirname, 'server.key')), cert: fs.readFileSync(path.join(__dirname, 'server.cert')) };
-        https.createServer(sslOpts, app).listen(HTTPS_PORT, '0.0.0.0', function() { console.log('安全访问: https://' + localIP + ':' + HTTPS_PORT); });
-      } catch(e) { console.log('[提示] HTTPS 证书加载失败，仅 HTTP 可用'); }
+        https.createServer(sslOpts, app).listen(HTTPS_PORT, '0.0.0.0', function() { log.print('安全访问: https://' + localIP + ':' + HTTPS_PORT); });
+      } catch(e) { log.print('[提示] HTTPS 证书加载失败，仅 HTTP 可用'); }
     });
   }
   startOn80();

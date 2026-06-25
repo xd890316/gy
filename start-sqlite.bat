@@ -5,7 +5,7 @@ echo   Repair System V2.0.125
 echo ================================
 echo.
 
-:: Auto-detect Node.js
+:: Use managed Node.js v22 (兼容 better-sqlite3)
 set NODE=node
 where node >nul 2>nul
 if errorlevel 1 (

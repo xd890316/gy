@@ -53,6 +53,7 @@ const tables = [
     password TEXT NOT NULL,
     role TEXT DEFAULT 'staff',
     name TEXT,
+    phone TEXT DEFAULT '',
     position TEXT DEFAULT 'staff',
     store_id TEXT DEFAULT 'default',
     created_at TEXT NOT NULL
@@ -63,6 +64,10 @@ const tables = [
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
     phone TEXT,
+    password TEXT DEFAULT '',
+    skills TEXT DEFAULT '',
+    join_date TEXT,
+    type TEXT DEFAULT 'technician',
     position TEXT DEFAULT 'tech',
     store_id TEXT DEFAULT 'default',
     active INTEGER DEFAULT 1,
@@ -76,6 +81,10 @@ const tables = [
     phone TEXT,
     address TEXT DEFAULT '',
     notes TEXT DEFAULT '',
+    device_type TEXT DEFAULT '',
+    device_model TEXT DEFAULT '',
+    last_visit TEXT,
+    points_history TEXT DEFAULT '[]',
     points INTEGER DEFAULT 0,
     total_spent REAL DEFAULT 0,
     order_count INTEGER DEFAULT 0,
@@ -92,6 +101,8 @@ const tables = [
     spec TEXT DEFAULT '',
     unit_price REAL DEFAULT 0,
     quantity INTEGER DEFAULT 0,
+    serial_number TEXT DEFAULT '',
+    barcode TEXT DEFAULT '',
     supplier TEXT DEFAULT '',
     category TEXT DEFAULT '',
     store_id TEXT DEFAULT 'default',
@@ -136,6 +147,8 @@ const tables = [
     rating_note TEXT DEFAULT '',
     warranty_end_date TEXT,
     share_token TEXT,
+    serial_numbers TEXT DEFAULT '[]',
+    timeline TEXT DEFAULT '[]',
     order_type TEXT DEFAULT 'repair',
     store_id TEXT DEFAULT 'default',
     created_at TEXT NOT NULL,
@@ -177,6 +190,7 @@ const tables = [
     settlement TEXT DEFAULT '现结',
     delivery TEXT DEFAULT '{}',
     timeline TEXT DEFAULT '[]',
+    serial_numbers TEXT DEFAULT '[]',
     created_by TEXT DEFAULT '',
     completed_at TEXT,
     remind_at TEXT,
@@ -246,6 +260,8 @@ const tables = [
     max_uses INTEGER DEFAULT 99999,
     use_count INTEGER DEFAULT 0,
     use_log TEXT DEFAULT '[]',
+    total_discount REAL DEFAULT 0,
+    free_service_count INTEGER DEFAULT 0,
     expires_at TEXT,
     created_at TEXT NOT NULL
   )`,
@@ -317,6 +333,73 @@ const tables = [
     store_id TEXT DEFAULT 'default',
     created_at TEXT NOT NULL
   )`,
+
+  // 20. 销售单
+  `CREATE TABLE IF NOT EXISTS sales (
+    id TEXT PRIMARY KEY,
+    sale_no TEXT,
+    customer_name TEXT,
+    customer_phone TEXT,
+    customer_type TEXT DEFAULT '',
+    items TEXT DEFAULT '[]',
+    total_amount REAL DEFAULT 0,
+    total_profit REAL DEFAULT 0,
+    payment TEXT DEFAULT '现金',
+    notes TEXT DEFAULT '',
+    coupon_code TEXT DEFAULT '',
+    coupon_discount REAL DEFAULT 0,
+    created_by TEXT DEFAULT '',
+    store_id TEXT DEFAULT 'default',
+    created_at TEXT,
+    updated_at TEXT
+  )`,
+
+  // 21. 退货单
+  `CREATE TABLE IF NOT EXISTS returns (
+    id TEXT PRIMARY KEY,
+    return_no TEXT,
+    sale_id TEXT,
+    sale_no TEXT,
+    customer_name TEXT,
+    customer_phone TEXT,
+    items TEXT DEFAULT '[]',
+    return_amount REAL DEFAULT 0,
+    reason TEXT DEFAULT '',
+    is_damaged INTEGER DEFAULT 0,
+    is_used INTEGER DEFAULT 0,
+    notes TEXT DEFAULT '',
+    logs TEXT DEFAULT '[]',
+    created_by TEXT DEFAULT '',
+    store_id TEXT DEFAULT 'default',
+    created_at TEXT,
+    updated_at TEXT
+  )`,
+
+  // 22. 回收站
+  `CREATE TABLE IF NOT EXISTS trash (
+    id TEXT PRIMARY KEY,
+    type TEXT,
+    data TEXT DEFAULT '{}',
+    deleted_by TEXT,
+    created_at TEXT
+  )`,
+
+  // 23. 门店库存
+  `CREATE TABLE IF NOT EXISTS store_parts (
+    id TEXT PRIMARY KEY,
+    part_name TEXT,
+    spec TEXT DEFAULT '',
+    store_id TEXT DEFAULT 'default',
+    quantity INTEGER DEFAULT 0
+  )`,
+
+  // 24. 微信绑定
+  `CREATE TABLE IF NOT EXISTS wechat_bindings (
+    id TEXT PRIMARY KEY,
+    open_id TEXT,
+    user_id TEXT,
+    created_at TEXT
+  )`,
 ];
 
 // 执行建表
@@ -374,6 +457,22 @@ migrateTable('deliveries', [
   {name:'address', type:'TEXT', default:"''"},
   {name:'items', type:'TEXT', default:"''"},
   {name:'note', type:'TEXT', default:"''"},
+]);
+
+// 优惠券补充字段
+migrateTable('coupons', [
+  {name:'total_discount', type:'REAL', default:'0'},
+  {name:'free_service_count', type:'INTEGER', default:'0'},
+  {name:'min_amount', type:'REAL', default:'0'},
+  {name:'use_log', type:'TEXT', default:"'[]'"},
+]);
+
+// 工单 timeline 字段（兼容旧数据）
+migrateTable('orders', [
+  {name:'timeline', type:'TEXT', default:"'[]'"},
+]);
+migrateTable('deliveries', [
+  {name:'timeline', type:'TEXT', default:"'[]'"},
 ]);
 console.log('[数据库] 字段迁移完成！');
 

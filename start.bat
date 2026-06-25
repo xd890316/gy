@@ -5,13 +5,12 @@ echo   Repair System V2.0.125
 echo ================================
 echo.
 
-:: Auto-detect Node.js
-set NODE=node
-where node >nul 2>nul
-if errorlevel 1 (
-    if exist "C:\Users\Administrator\.workbuddy\binaries\node\versions\22.22.2\node.exe" (
-        set "NODE=C:\Users\Administrator\.workbuddy\binaries\node\versions\22.22.2\node.exe"
-    ) else (
+:: Use managed Node.js v22 (兼容 better-sqlite3)
+if exist "C:\Users\Administrator\.workbuddy\binaries\node\versions\22.22.2\node.exe" (
+    set "NODE=C:\Users\Administrator\.workbuddy\binaries\node\versions\22.22.2\node.exe"
+) else (
+    where node >nul 2>nul
+    if errorlevel 1 (
         echo [!] Node.js not found
         pause
         exit /b 1

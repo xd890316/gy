@@ -20,7 +20,8 @@ const {
   APP_VERSION, PORT, HTTPS_PORT,
   upload, loginLimiter, tailwindSrc,
   DATA_FILE, POSITIONS, POSITION_MAP, POSITION_PERMS, PUBLIC_DIR,
-  moveToTrash
+  moveToTrash,
+  log
 } = H;
 
 // 安全日期格式化：防止 null/undefined 导致 "Invalid Date"
@@ -32,6 +33,13 @@ function safeDateShort(d) {
   if (!d) return '—';
   try { var dt = new Date(d); if (isNaN(dt.getTime())) return '—'; return dt.toLocaleDateString('zh-CN'); } catch(e) { return '—'; }
 }
+
+
+// ===== 加载独立模块路由（优先级高于本文件内路由） =====
+const EXTRACTED_MODULES = ['admin','attendance','auth','barcode','bulletins','coupons','customers','dashboard','deliveries','export','finance','followups','import','knowledge','members','messages','orders','parts','purchases','quotations','reports','settings','stores','tech','track','transfers'];
+EXTRACTED_MODULES.forEach(function(m) {
+  try { require('./' + m)(app, H); } catch(e) { /* 模块加载失败，回退到本文件内路由 */ }
+});
 
 const APP_DIR = path.join(__dirname, '..');
 
@@ -231,7 +239,7 @@ fetch("/api/bulletin").then(function(r){return r.json()}).then(function(d){
   }
 });
 function showBulletinHistory(){
-  try{console.log("showBulletinHistory called");}catch(e){}
+  try{// removed: debug line}catch(e){}
   fetch("/api/bulletins").then(function(r){return r.json()}).then(function(d){
     var b=d.bulletins||[];
     if(b.length===0){alert('暂无历史公告');return}
@@ -1489,7 +1497,7 @@ app.post('/order/create', requireAuth, upload.array('faultImages', 10), (req, re
         data.coupons = couponData.coupons;
         saveData(data); // 一次性保存所有数据（含订单+优惠券）
       }
-    } catch(e) { console.error('[优惠券] 自动核销失败:', e.message); }
+    } catch(e) { log.error('[优惠券] 自动核销失败:', e.message); }
   }
 });
 
@@ -1653,7 +1661,7 @@ app.post('/api/followup/create', requirePerm('followup:*'), (req, res) => {
 });
 
 // ===== 5. 数据大屏（白色底 + 排队系统） =====
-app.get('/dashboard/display', requirePerm('dashboard:*'), (req, res) => {
+app.get('/dashboard/display', (req, res) => {
   const data = readData();
   const orders = data.orders.filter(function(o){return (o.orderType||"repair")!=="delivery"});
   const now = new Date();
@@ -1914,7 +1922,7 @@ app.get('/order/:id', requireAuth, (req, res) => {
     </div>
   </div>
   <script>function editNotes(){document.getElementById('notesEditForm').classList.remove('hidden')}function cancelNotesEdit(){document.getElementById('notesEditForm').classList.add('hidden')}function showWarrantyEdit(){document.getElementById('warrantyModal').classList.remove('hidden')}function closeWarrantyEdit(){document.getElementById('warrantyModal').classList.add('hidden')}function completeDelivery(id){if(!confirm('确认标记为已送达？'))return;fetch('/api/delivery/complete',{method:'POST',headers:{'Content-Type':'application/json','x-csrf-token':getCsrfToken()},body:JSON.stringify({id:id})}).then(function(r){return r.json()}).then(function(d){if(d.ok)location.reload()})}
-  function shareOrder(id){fetch('/api/order/share-token',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:id})}).then(r=>r.json()).then(d=>{if(d.token){var url=location.origin+'/track/'+d.token;if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(url).then(function(){alert('分享链接已复制:\n'+url)}).catch(function(){prompt('请复制链接发给客户:',url)})}else{prompt('请复制链接发给客户:',url)}}else{alert(d.error||'生成失败')}})}</script>
+  function shareOrder(id){fetch('/api/order/share-token',{method:'POST',headers:{'Content-Type':'application/json','x-csrf-token':getCsrfToken()},body:JSON.stringify({id:id})}).then(r=>r.json()).then(d=>{if(d.token){var url=location.origin+'/track/'+d.token;if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(url).then(function(){alert('分享链接已复制:\n'+url)}).catch(function(){prompt('请复制链接发给客户:',url)})}else{prompt('请复制链接发给客户:',url)}}else{alert(d.error||'生成失败')}})}</script>
   <div id="warrantyModal" class="hidden fixed inset-0 bg-black/30 flex items-center justify-center z-50" onclick="if(event.target===this)closeWarrantyEdit()"><div class="bg-white rounded-xl p-6 w-96 shadow-xl" onclick="event.stopPropagation()"><h3 class="font-semibold mb-1">设置保修截止日期</h3><p class="text-xs text-slate-400 mb-4">可单独修改此工单的保修期限</p><form method="POST" action="/order/${order.id}/set-warranty" class="space-y-3"><div><label class="block text-xs text-slate-500 mb-1">保修截止日期</label><input type="date" name="warrantyEndDate" value="${order.warrantyEndDate ? new Date(order.warrantyEndDate).toISOString().slice(0,10) : new Date(Date.now()+365*86400000).toISOString().slice(0,10)}" class="w-full border rounded-lg px-3 py-2 text-sm"></div><div><label class="block text-xs text-slate-500 mb-1">备注（选填）</label><input type="text" name="remark" class="w-full border rounded-lg px-3 py-2 text-sm" placeholder="如: 客户要求延长保修"></div><div class="flex gap-2 justify-end pt-2"><button type="button" onclick="closeWarrantyEdit()" class="px-4 py-2 border rounded-lg text-sm text-slate-600 hover:bg-slate-50">取消</button><button type="submit" class="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm hover:bg-blue-500">保存</button></div></form></div></div>
   `, req.session.user));
 });
@@ -2160,7 +2168,7 @@ app.post('/api/delivery/complete', requireAnyUser, (req, res) => {
     saveData(data);
     res.json({ok:true});
   } catch(e) {
-    console.error('[送货完成错误]', e.message);
+    log.error('[送货完成错误]', e.message);
     res.json({ok:false,msg:e.message});
   }
 });
@@ -2255,11 +2263,11 @@ app.post('/delivery/:id/update', requireAnyUser, (req, res) => {
       logAction(req.session.user?.name||req.session.techUser?.name||'系统', '更新送货单', '单号:'+order.orderNo);
       res.redirect('/delivery/'+order.id);
     } else {
-      console.error('[更新送货单] 找不到ID:', req.params.id);
+      log.error('[更新送货单] 找不到ID:', req.params.id);
       res.redirect('/deliveries');
     }
   } catch(e) {
-    console.error('[更新送货单错误]', e.message);
+    log.error('[更新送货单错误]', e.message);
     res.redirect('/deliveries');
   }
 });
@@ -2282,7 +2290,7 @@ app.get('/delivery/:id/delete', requireAuth, (req, res) => {
     }
     res.redirect('/deliveries');
   } catch(e) {
-    console.error('[删除送货单错误]', e.message);
+    log.error('[删除送货单错误]', e.message);
     res.redirect('/deliveries');
   }
 });
@@ -4543,7 +4551,7 @@ app.get('/purchase/create', requireAuth, (req, res) => {
   addItem();
   document.querySelector('form').onsubmit=function(){var items=[];document.querySelectorAll('#pchItems tr').forEach(function(r){var n=r.querySelector('[name=itemName]').value.trim();if(n)items.push({name:n,spec:r.querySelector('[name=itemSpec]').value||'',unit:r.querySelector('[name=itemUnit]').value||'个',qty:parseInt(r.querySelector('[name=itemQty]').value)||1,price:parseFloat(r.querySelector('[name=itemPrice]').value)||0,received:0})});var inp=document.createElement('input');inp.type='hidden';inp.name='itemsJson';inp.value=JSON.stringify(items);this.appendChild(inp)};
   </script>`, req.session.user));
-  } catch(e) { console.error('[订货创建页错误]', e.stack || e.message); res.status(500).send('系统内部错误，请刷新页面重试'); }
+  } catch(e) { log.error('[订货创建页错误]', e.stack || e.message); res.status(500).send('系统内部错误，请刷新页面重试'); }
 });
 
 // 创建订货单 API
@@ -4561,7 +4569,7 @@ app.post('/api/purchase/create', requireAuth, (req, res) => {
   data.purchases.push(pch); saveData(data);
   logAction(req.session.user.name,'创建订货单','供应商:'+pch.supplierName+' 单号:'+no);
   res.redirect('/purchase/'+pch.id);
-  } catch(e) { console.error('[订货创建API错误]', e.stack || e.message); res.status(500).send('系统内部错误，请刷新页面重试'); }
+  } catch(e) { log.error('[订货创建API错误]', e.stack || e.message); res.status(500).send('系统内部错误，请刷新页面重试'); }
 });
 
 // 订货单详情
@@ -5466,7 +5474,7 @@ app.get('/messages', requireAuth, (req, res) => {
           div.innerHTML = '<div style="max-width:75%;background:'+(isMe?'#2563eb':'#f1f5f9')+';color:'+(isMe?'#fff':'#1e293b')+';border-radius:12px;padding:10px 14px;font-size:14px;line-height:1.5">'+sender+'<div>'+escHtml(m.content)+'</div><div style="font-size:10px;opacity:.6;margin-top:3px;text-align:'+(isMe?'right':'left')+'">'+label+' '+timeStr+'</div></div>';
           list.appendChild(div);
           list.scrollTop = list.scrollHeight;
-          lastMsgTime = m.timestamp > lastMsgTime ? m.timestamp : lastMsgTime;
+          lastMsgTime = (m.createdAt||m.timestamp||m.time||"") > lastMsgTime ? (m.createdAt||m.timestamp||m.time) : lastMsgTime;
         });
       }
       if (firstLoad) {
@@ -5966,7 +5974,7 @@ app.get('/api/logs/export', requireAdmin, (req, res) => {
   // BOM for Excel UTF-8
   let csv = '\uFEFF时间,操作人,操作,详情\n';
   logs.forEach(l => {
-    const t = l.time ? safeDate(l.time) : '-';
+    const t = safeDate(l.createdAt||l.time||l.timestamp)||"-";
     const u = (l.user||'-').replace(/,/g, '，');
     const a = (l.action||'-').replace(/,/g, '，');
     const d = (l.detail||'-').replace(/,/g, '，').replace(/\n/g, ' ');
@@ -6628,7 +6636,7 @@ app.get('/store-performance', requireAuth, (req, res) => {
     });
     </script>`, req.session.user));
   } catch(e) {
-    console.error('[门店绩效错误]', e.stack||e.message);
+    log.error('[门店绩效错误]', e.stack||e.message);
     res.status(500).send(html('门店绩效对比', '<div class="max-w-lg mx-auto mt-20 text-center"><div class="text-5xl text-red-300 mb-4">⚠️</div><h2 class="text-lg font-bold text-slate-700 mb-2">数据加载失败</h2><p class="text-sm text-slate-400 mb-6">'+e.message+'</p><a href="/store-performance" class="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm">刷新重试</a></div>', req.session.user));
   }
 });
@@ -7627,20 +7635,12 @@ function doBackup() {
         const dbBak = path.join(backupDir, 'system_db_' + stamp + '.db');
         if (!fs.existsSync(dbBak)) {
           fs.copyFileSync(dbFile, dbBak);
-          console.log('[备份] SQLite: ' + dbBak);
+          log.info('[备份] SQLite: ' + dbBak);
         }
       }
     } catch(ee) {}
-    // 备份 JSON 全量数据
-    const jsonFile = path.join(backupDir, 'data_backup_' + stamp + '.json');
-    if (!fs.existsSync(jsonFile)) {
-      try {
-        const data = readData();
-        fs.writeFileSync(jsonFile, JSON.stringify(data, null, 2), 'utf-8');
-        console.log('[备份] JSON: ' + jsonFile);
-      } catch(ee) {}
-    }
-  } catch(e) { console.error('[备份] 失败:', e.message); }
+    // SQLite 文件备份已足够，不再额外导出 JSON
+  } catch(e) { log.error('[备份] 失败:', e.message); }
 }
 // 每分钟检查一次是否需要备份
 setInterval(() => {
@@ -7650,12 +7650,12 @@ setInterval(() => {
 
 // ===== 进程级未捕获异常处理 =====
 process.on('uncaughtException', (err) => {
-  console.error('[致命错误] 未捕获异常:', err.stack || err.message || err);
+  log.error('[致命错误] 未捕获异常:', err.stack || err.message || err);
   try { fs.appendFileSync(path.join(__dirname, 'crash.log'), new Date().toISOString()+' FATAL: '+(err.stack||err.message||err)+'\n'); } catch(e) {}
-  setTimeout(() => { console.error('[致命错误] 服务器即将关闭'); process.exit(1); }, 3000);
+  setTimeout(() => { log.error('[致命错误] 服务器即将关闭'); process.exit(1); }, 3000);
 });
 process.on('unhandledRejection', (reason) => {
-  console.error('[警告] 未处理的Promise拒绝:', reason instanceof Error ? reason.stack : reason);
+  log.error('[警告] 未处理的Promise拒绝:', reason instanceof Error ? reason.stack : reason);
 });
 
 // ========== 路由代码结束 ==========

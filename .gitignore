@@ -38,3 +38,22 @@ Thumbs.db
 fix_sales_coupon.py
 backups/
 routes/backup/
+
+# 测试/临时文件
+test_*.png
+test_*.html
+tmp_*.html
+debug*.js
+fix_*.js
+check_*.js
+export_*.js
+find_*.js
+convert_*.js
+fix_delivery_*.js
+
+# 运行时数据库
+data/system.db
+data/system.db-wal
+data/system.db-shm
+data/.MIGRATED
+backups-remote/

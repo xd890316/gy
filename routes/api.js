@@ -2,11 +2,26 @@ const express = require('express');
 const router = express.Router();
 const axios = require('axios');
 const { readData, requireAuth } = require('../utils');
+const { getDb } = require('../db');
+
+// 从 SQLite 加载设置
+function loadSettings() {
+  const db = getDb();
+  if (!db) return {};
+  try {
+    const rows = db.prepare('SELECT key, value FROM settings').all();
+    const s = {};
+    rows.forEach(function(r) {
+      try { s[r.key] = JSON.parse(r.value); } catch(e) { s[r.key] = r.value; }
+    });
+    return s;
+  } catch(e) { return {}; }
+}
 
 // AI 助手
 router.post('/ai/chat', requireAuth, async (req, res) => {
   const { message } = req.body;
-  const settings = readData('settings.json');
+  const settings = loadSettings();
   
   if (!settings.aiApiKey) {
     return res.json({ reply: '⚠️ 请先在系统设置中配置 AI API Key' });
@@ -36,10 +51,33 @@ router.post('/ai/chat', requireAuth, async (req, res) => {
   }
 });
 
+// 从 SQLite 加载订单
+function loadOrders() {
+  const db = getDb();
+  if (!db) return [];
+  try {
+    const rows = db.prepare('SELECT * FROM orders').all();
+    return rows.map(function(r) {
+      var obj = {};
+      var keys = Object.keys(r);
+      keys.forEach(function(k) {
+        var camelKey = k.replace(/_([a-z])/g, function(m, c) { return c.toUpperCase(); });
+        if (typeof r[k] === 'string' && (r[k].startsWith('[') || r[k].startsWith('{'))) {
+          try { obj[camelKey] = JSON.parse(r[k]); } catch(e) { obj[camelKey] = r[k]; }
+        } else {
+          obj[camelKey] = r[k];
+        }
+      });
+      return obj;
+    });
+  } catch(e) { return []; }
+}
+
 // 仪表盘统计 API
 router.get('/dashboard-stats', requireAuth, (req, res) => {
-  const orders = readData('orders.json');
-  const slaHours = readData('settings.json').slaHours || 24;
+  const orders = loadOrders();
+  const settings = loadSettings();
+  const slaHours = settings.slaHours || 24;
   
   const now = new Date();
   const today = now.toDateString();
@@ -67,8 +105,9 @@ router.get('/dashboard-stats', requireAuth, (req, res) => {
 
 // SLA 检查（批量标记超时）
 router.post('/check-sla', requireAuth, (req, res) => {
-  const orders = readData('orders.json');
-  const slaHours = readData('settings.json').slaHours || 24;
+  const orders = loadOrders();
+  const settings = loadSettings();
+  const slaHours = settings.slaHours || 24;
   const now = new Date();
   
   let marked = 0;
@@ -89,8 +128,29 @@ router.post('/check-sla', requireAuth, (req, res) => {
     }
   });
   
-  writeData('orders.json', orders);
-  res.json({ marked, message: `已标记 ${marked} 个超时工单` });
+  // 保存修改到 SQLite
+  if (marked > 0) {
+    const db = getDb();
+    if (db) {
+      try {
+        // 将 orders 序列化为 JSON 字符串存入 SQLite
+        // 先读出现有完整的 data 对象，替换 orders 后保存
+        var upsert = db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)');
+        upsert.run('_sla_marked', JSON.stringify(marked));
+        // 直接更新 orders 表中受影响的行
+        var updateStmt = db.prepare('UPDATE orders SET sla_breached = ?, sla_breached_at = ?, timeline = ? WHERE id = ?');
+        var tx = db.transaction(function() {
+          orders.forEach(function(o) {
+            if (o.slaBreached) {
+              updateStmt.run(o.slaBreached ? 1 : 0, o.slaBreachedAt || null, JSON.stringify(o.timeline || []), o.id);
+            }
+          });
+        });
+        tx();
+      } catch(e) { console.error('[SLA] 保存失败:', e.message); }
+    }
+  }
+  res.json({ marked, message: '已标记 ' + marked + ' 个超时工单' });
 });
 
 module.exports = router;

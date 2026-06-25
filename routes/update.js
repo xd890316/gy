@@ -10,9 +10,10 @@ const APP_DIR = path.join(__dirname, '..');
 const UPD_BACKUP_DIR = path.join(APP_DIR, 'backups', 'versions');
 if (!fs.existsSync(UPD_BACKUP_DIR)) fs.mkdirSync(UPD_BACKUP_DIR, { recursive: true });
 
-const OWNER = 'xd890316';
-const REPO = 'gy';
+const OWNER = 'gylqkj';
+const REPO = 'gaoyou-computer-repair';
 const GH_TOKEN = process.env.GH_TOKEN || '';
+const IS_GITEE = true;  // true=Gitee, false=GitHub
 const VERSION_FILE = path.join(APP_DIR, '.app_version');
 
 // 读取本地已更新版本（保存的是远程 SHA，与远程直接匹配）
@@ -30,17 +31,19 @@ function getLocalUpdateVer() {
   } catch(e) { return ''; }
 }
 
-// GitHub API 辅助（带认证，5000次/小时限额）
-function github(method, endpoint, body) {
+// GitHub / Gitee API 辅助
+function gitApi(method, endpoint, body) {
   return new Promise((resolve, reject) => {
+    const hostname = IS_GITEE ? 'gitee.com' : 'api.github.com';
+    const pathPrefix = IS_GITEE ? '/api/v5/repos/' + OWNER + '/' + REPO : '/repos/' + OWNER + '/' + REPO;
     const opts = {
-      hostname: 'api.github.com',
-      path: '/repos/' + OWNER + '/' + REPO + endpoint,
+      hostname,
+      path: pathPrefix + endpoint,
       method,
       headers: { 
         'Authorization': GH_TOKEN ? 'Bearer ' + GH_TOKEN : '',
         'User-Agent': 'update-module', 
-        'Accept': 'application/vnd.github.v3+json', 
+        'Accept': IS_GITEE ? 'application/json' : 'application/vnd.github.v3+json', 
         'Content-Type': 'application/json' 
       }
     };
@@ -101,7 +104,7 @@ app.get('/api/check-update', requireAdmin, function(req, res) {
       
       // 通过 GitHub API 获取远程最新 commit
       try {
-        var remoteCommits = await github('GET', '/commits?per_page=100');
+        var remoteCommits = await gitApi('GET', '/commits?per_page=100');
         var latest = remoteCommits[0];
         var latestSha = latest.sha;
         var behind = 0;
@@ -142,7 +145,7 @@ app.post('/api/do-update', requireAdmin, function(req, res) {
       } catch(e) {}
 
       // 2. 获取远程最新 commit 信息
-      var remoteCommits = await github('GET', '/commits?per_page=100');
+      var remoteCommits = await gitApi('GET', '/commits?per_page=100');
       var local = getLocalUpdateVer();
       var localSha = local ? local.slice(0,7) : '';
       var behind = 0;
@@ -155,7 +158,7 @@ app.post('/api/do-update', requireAdmin, function(req, res) {
       if (behind === 0) return res.json({ ok: true, message: '已是最新版本', reload: false });
 
       // 3. 获取远程 tree
-      var treeData = await github('GET', '/git/trees/' + latestSha + '?recursive=1');
+      var treeData = await gitApi('GET', '/git/trees/' + latestSha + '?recursive=1');
       var files = treeData.tree.filter(function(t){return t.type === 'blob'});
 
       // 4. 下载并覆盖文件
@@ -168,7 +171,7 @@ app.post('/api/do-update', requireAdmin, function(req, res) {
         if (!f.path.endsWith('.js') && !f.path.endsWith('.json') && !f.path.endsWith('.ejs') && !f.path.endsWith('.md') && !f.path.endsWith('.bat') && !f.path.endsWith('.conf') && !f.path.endsWith('.css') && !f.path.startsWith('public/') && f.path !== '.gitignore') continue;
         
         try {
-          var fileInfo = await github('GET', '/contents/' + f.path + '?ref=' + latestSha);
+          var fileInfo = await gitApi('GET', '/contents/' + f.path + '?ref=' + latestSha);
           var content = Buffer.from(fileInfo.content, 'base64').toString('utf-8');
           var fullPath = path.join(APP_DIR, f.path);
           var dir = path.dirname(fullPath);

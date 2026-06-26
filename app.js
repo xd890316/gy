@@ -11,6 +11,20 @@ if (String(process.versions.modules) !== expectedModules) {
   process.exit(1);
 }
 
+// ===== 自动加载 config.bat 环境变量 =====
+try {
+  const fs = require('fs');
+  const cfgPath = require('path').join(__dirname, 'config.bat');
+  if (fs.existsSync(cfgPath)) {
+    fs.readFileSync(cfgPath, 'utf-8').split('\n').forEach(function(line) {
+      var m = line.match(/^\s*set\s+(\w+)=(.+)$/);
+      if (m && m[1] && m[2] && !process.env[m[1]]) {
+        process.env[m[1]] = m[2].trim();
+      }
+    });
+  }
+} catch(e) { /* config.bat 非必需，忽略错误 */ }
+
 const express = require('express');
 const session = require('express-session');
 const path = require('path');

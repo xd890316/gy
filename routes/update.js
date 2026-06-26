@@ -1,4 +1,4 @@
-// 远程更新模块 - 使用 GitHub API（git CLI 在沙箱中 HTTPS 被屏蔽）
+// 远程更新模块 — Gitee 专用版
 module.exports = function(app, H) {
 
 const { requireAdmin, logAction, hotReloadRoutes, log, api } = H;
@@ -12,8 +12,7 @@ if (!fs.existsSync(UPD_BACKUP_DIR)) fs.mkdirSync(UPD_BACKUP_DIR, { recursive: tr
 
 const OWNER = 'gylqkj';
 const REPO = 'gaoyou-computer-repair';
-const GH_TOKEN = process.env.GH_TOKEN || '';
-const IS_GITEE = true;  // true=Gitee, false=GitHub
+const GITEE_TOKEN = process.env.GITEE_TOKEN || '';
 const VERSION_FILE = path.join(APP_DIR, '.app_version');
 
 // 读取本地已更新版本（保存的是远程 SHA，与远程直接匹配）
@@ -31,19 +30,17 @@ function getLocalUpdateVer() {
   } catch(e) { return ''; }
 }
 
-// GitHub / Gitee API 辅助
+// Gitee API 辅助
 function gitApi(method, endpoint, body) {
   return new Promise((resolve, reject) => {
-    const hostname = IS_GITEE ? 'gitee.com' : 'api.github.com';
-    const pathPrefix = IS_GITEE ? '/api/v5/repos/' + OWNER + '/' + REPO : '/repos/' + OWNER + '/' + REPO;
     const opts = {
-      hostname,
-      path: pathPrefix + endpoint,
+      hostname: 'gitee.com',
+      path: '/api/v5/repos/' + OWNER + '/' + REPO + endpoint,
       method,
       headers: { 
-        'Authorization': GH_TOKEN ? 'Bearer ' + GH_TOKEN : '',
+        'Authorization': GITEE_TOKEN ? 'Bearer ' + GITEE_TOKEN : '',
         'User-Agent': 'update-module', 
-        'Accept': IS_GITEE ? 'application/json' : 'application/vnd.github.v3+json', 
+        'Accept': 'application/json',
         'Content-Type': 'application/json' 
       }
     };
@@ -102,7 +99,7 @@ app.get('/api/check-update', requireAdmin, function(req, res) {
       var localVer = getLocalUpdateVer();
       var hash = localVer ? localVer.slice(0,7) : '?';
       
-      // 通过 GitHub API 获取远程最新 commit
+      // 通过 Gitee API 获取远程最新 commit
       try {
         var remoteCommits = await gitApi('GET', '/commits?per_page=100');
         var latest = remoteCommits[0];
@@ -114,7 +111,7 @@ app.get('/api/check-update', requireAdmin, function(req, res) {
         }
         res.json({ ok: true, version: 'V2.0.0', hash: localVer ? localVer.slice(0,7) : '?', date: latest.commit.author.date.slice(0,10), message: latest.commit.message.split('\n')[0], behind, hasUpdate: behind > 0 });
       } catch(e) {
-        res.json({ ok: true, version: 'V2.0.0', hash: localVer ? localVer.slice(0,7) : '?', date: '-', message: '无法获取远程信息，可能是 GitHub API 限流。设置 GH_TOKEN 环境变量可提升限额。', behind: 0, hasUpdate: false });
+        res.json({ ok: true, version: 'V2.0.0', hash: localVer ? localVer.slice(0,7) : '?', date: '-', message: '无法获取远程信息，请检查 GITEE_TOKEN 是否正确或 Gitee 服务是否可用。', behind: 0, hasUpdate: false });
       }
     } catch(e) {
       // 最外层异常：完全无法获取本地信息
